@@ -13,7 +13,6 @@ import {
   MessageSquare,
   Repeat,
   Cloud,
-  History,
   Edit3,
   Save,
   ShieldCheck,
@@ -628,32 +627,6 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             <div className="p-2.5 bg-emerald-950/70 border border-emerald-800 text-emerald-200 rounded-xl text-xs flex items-center gap-2">
               <Mail className="w-4 h-4 text-emerald-400" />
               <span>{alertFeedback}</span>
-            </div>
-          )}
-
-          {/* Audit Revisions History */}
-          {task.history && task.history.length > 0 && (
-            <div className="pt-2 border-t border-[#22293b]">
-              <div className="flex items-center gap-2 mb-2">
-                <History className="w-4 h-4 text-amber-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                  Historial de Modificaciones ({task.history.length})
-                </h3>
-              </div>
-              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {task.history.map((rev) => (
-                  <div key={rev.id} className="p-2 bg-[#0f1420] rounded-xl border border-[#222c40] text-[11px] flex items-center justify-between">
-                    <div>
-                      <span className="font-bold text-white">{rev.userName}</span>{' '}
-                      <span className="text-blue-400 text-[10px]">({rev.userProfile})</span>:
-                      <span className="text-slate-300 ml-1">{rev.actionDescription}</span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-mono shrink-0 ml-2">
-                      {rev.formattedDate}
-                    </span>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
 
