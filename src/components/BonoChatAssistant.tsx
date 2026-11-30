@@ -29,8 +29,27 @@ import {
   Laptop,
   ShieldCheck,
   Flame,
-  Brain
+  Brain,
+  History,
+  ArrowLeft,
+  Calendar,
+  Trash2,
+  Archive,
+  Eye,
 } from 'lucide-react';
+import {
+  BonoMessage,
+  BonoDailySession,
+  getTodayDateKey,
+  formatDateDisplay,
+  buildBonoWelcomeMessage,
+  extractSessionPreview,
+  loadBonoHistory,
+  archiveBonoSession,
+  checkAndRenewDailyBonoSession,
+  deleteBonoHistorySession,
+} from '../utils/bonoHistoryService';
+export type { BonoMessage };
 import {
   recordBonoInteraction,
   handleBonoMemoryQuery,
@@ -51,16 +70,6 @@ import {
   FIXED_TERM_CONTRACTS_EVENT,
 } from '../data/fixedTermContractsData';
 import { subscribeToCloudSync } from '../utils/cloudSyncService';
-
-interface BonoMessage {
-  id: string;
-  sender: 'bono' | 'user';
-  text: string;
-  timestamp: string;
-  modelLabel?: string;
-  sourceGrounding?: string[];
-  suggestedAction?: BonoSuggestedAction;
-}
 
 interface BonoChatAssistantProps {
   currentUser: UserPersona;
@@ -85,21 +94,17 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [hasUnreadAlert, setHasUnreadAlert] = useState(false);
   const [showMemoryModal, setShowMemoryModal] = useState(false);
+
+  // Daily session & history state
+  const [activeDateKey, setActiveDateKey] = useState<string>(() => getTodayDateKey());
+  const [viewMode, setViewMode] = useState<'chat' | 'history_list' | 'history_view'>('chat');
+  const [selectedSession, setSelectedSession] = useState<BonoDailySession | null>(null);
+  const [historySessions, setHistorySessions] = useState<BonoDailySession[]>(() => loadBonoHistory(currentUser.id));
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
+
   const [messages, setMessages] = useState<BonoMessage[]>(() => {
-    const saved = localStorage.getItem(`bono_chat_${currentUser.id}`);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {}
-    }
-    return [
-      {
-        id: 'msg-welcome',
-        sender: 'bono',
-        text: `¡Hola, ${currentUser.name.split(' ')[0]}! Soy **BONO**, tu compañero de trabajo en INVICT Security Solutions.\n\nEstoy aquí para acompañarte en el día a día de la oficina. Puedes consultarme:\n• Cómo registrar tareas y rendición de gastos operativos.\n• Tus recordatorios y plazos de entrega próximos a vencer.\n• Dudas sobre procesos, tareas asignadas y funciones de cada puesto.\n• Investigaciones y consultas normativas (convenio UPSRA, normativas laborales, etc.).\n\n¿En qué te puedo dar una mano hoy?`,
-        timestamp: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
-      },
-    ];
+    const res = checkAndRenewDailyBonoSession(currentUser.id, currentUser.name);
+    return res.messages;
   });
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -163,11 +168,27 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
     };
   }, [currentUser.id, currentUser.department, currentUser.profileType]);
 
+  // Periodic check for day change to automatically renew Bono daily conversation
+  useEffect(() => {
+    const checkDay = () => {
+      const res = checkAndRenewDailyBonoSession(currentUser.id, currentUser.name);
+      if (res.renewed) {
+        setMessages(res.messages);
+        setActiveDateKey(res.activeDateKey);
+        setHistorySessions(loadBonoHistory(currentUser.id));
+      }
+    };
+    checkDay();
+    const interval = setInterval(checkDay, 60 * 1000);
+    return () => clearInterval(interval);
+  }, [currentUser.id, currentUser.name]);
+
   useEffect(() => {
     try {
       localStorage.setItem(`bono_chat_${currentUser.id}`, JSON.stringify(messages));
+      localStorage.setItem(`bono_active_date_${currentUser.id}`, activeDateKey);
     } catch (e) {}
-  }, [messages, currentUser.id]);
+  }, [messages, currentUser.id, activeDateKey]);
 
   useEffect(() => {
     if (isOpen && !isMinimized) {
@@ -329,16 +350,25 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
   };
 
   const handleClearHistory = () => {
-    localStorage.removeItem(`bono_chat_${currentUser.id}`);
-    setMessages([
-      {
-        id: 'msg-cleared',
-        sender: 'bono',
-        text: `Historial reiniciado. ¡Hola ${currentUser.name.split(' ')[0]}! ¿Qué consulta operativa o investigación deseas realizar hoy?`,
-        timestamp: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    // If the current session contains user interactions, archive it to history first so nothing is lost!
+    if (messages.some(m => m.sender === 'user')) {
+      archiveBonoSession(currentUser.id, activeDateKey, messages, `session_${activeDateKey}_${Date.now()}`);
+      setHistorySessions(loadBonoHistory(currentUser.id));
+    }
+    const fresh = [buildBonoWelcomeMessage(currentUser.name)];
+    localStorage.setItem(`bono_chat_${currentUser.id}`, JSON.stringify(fresh));
+    setMessages(fresh);
   };
+
+  const filteredHistorySessions = historySessions.filter(s => {
+    if (!historySearchQuery.trim()) return true;
+    const q = historySearchQuery.toLowerCase();
+    return (
+      s.dateDisplay.toLowerCase().includes(q) ||
+      s.previewText.toLowerCase().includes(q) ||
+      s.messages.some(m => m.text.toLowerCase().includes(q))
+    );
+  });
 
   const departmentMemory = loadDepartmentMemory(
     currentUser.department,
@@ -404,41 +434,93 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
           }`}
         >
           {/* Header */}
-          <div className="p-3.5 bg-gradient-to-r from-[#141824] via-[#1a2030] to-[#141824] border-b border-[#242f44] flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2.5">
-              <div className="relative">
-                <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white font-black text-sm shadow-md border border-white/20">
-                  B
+          <div className="p-3 bg-gradient-to-r from-[#141824] via-[#1a2030] to-[#141824] border-b border-[#242f44] flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {viewMode !== 'chat' ? (
+                <button
+                  type="button"
+                  onClick={() => setViewMode(viewMode === 'history_view' ? 'history_list' : 'chat')}
+                  className="p-1.5 rounded-xl bg-black/40 hover:bg-black/60 border border-white/10 text-slate-300 hover:text-white transition cursor-pointer shrink-0"
+                  title="Volver"
+                >
+                  <ArrowLeft className="w-4 h-4 text-amber-400" />
+                </button>
+              ) : (
+                <div className="relative shrink-0">
+                  <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white font-black text-sm shadow-md border border-white/20">
+                    B
+                  </div>
+                  <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#141824]" />
                 </div>
-                <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-[#141824]" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm font-bold text-white tracking-tight">BONO</h3>
-                  <button
-                    type="button"
-                    onClick={() => setShowMemoryModal(true)}
-                    className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-800/60 text-[10px] font-mono text-cyan-300 transition-colors cursor-pointer"
-                    title="Ver memoria de contexto activa para este departamento"
-                  >
-                    <Brain className="w-2.5 h-2.5 text-cyan-400" />
-                    <span>Memoria activa</span>
-                  </button>
+              )}
+
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h3 className="text-sm font-bold text-white tracking-tight">
+                    {viewMode === 'history_list'
+                      ? 'Historial de Conversaciones'
+                      : viewMode === 'history_view'
+                      ? (selectedSession?.dateDisplay || 'Conversación Archivada')
+                      : 'BONO'}
+                  </h3>
+                  {viewMode === 'chat' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowMemoryModal(true)}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-800/60 text-[10px] font-mono text-cyan-300 transition-colors cursor-pointer"
+                      title="Ver memoria de contexto activa para este departamento"
+                    >
+                      <Brain className="w-2.5 h-2.5 text-cyan-400" />
+                      <span>Memoria activa</span>
+                    </button>
+                  )}
                 </div>
-                <p className="text-[10px] text-slate-400">
-                  {currentUser.name} ({currentUser.department})
+                <p className="text-[10px] text-slate-400 truncate">
+                  {viewMode === 'history_list'
+                    ? 'Consultas y respuestas archivadas por día'
+                    : viewMode === 'history_view'
+                    ? `Solo lectura • ${selectedSession?.messageCount || 0} mensajes`
+                    : `${currentUser.name} (${currentUser.department}) • ${formatDateDisplay(activeDateKey)}`}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1 text-slate-400">
+            <div className="flex items-center gap-1 text-slate-400 shrink-0">
+              {/* Botón Historial de días */}
               <button
-                onClick={handleClearHistory}
-                className="p-1.5 rounded-lg hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
-                title="Reiniciar conversación"
+                type="button"
+                onClick={() => {
+                  setHistorySessions(loadBonoHistory(currentUser.id));
+                  setViewMode(viewMode === 'chat' ? 'history_list' : 'chat');
+                }}
+                className={`flex items-center gap-1 px-2 py-1 rounded-lg transition-colors cursor-pointer text-xs font-semibold ${
+                  viewMode !== 'chat'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    : 'hover:text-white hover:bg-white/5 text-slate-300 border border-transparent'
+                }`}
+                title={viewMode === 'chat' ? 'Ver historial de conversaciones por día' : 'Volver al chat de hoy'}
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <History className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">
+                  {viewMode === 'chat' ? 'Historial' : 'Chat de hoy'}
+                </span>
+                {viewMode === 'chat' && historySessions.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-500/30 text-amber-200 text-[10px] font-bold">
+                    {historySessions.length}
+                  </span>
+                )}
               </button>
+
+              {viewMode === 'chat' && (
+                <button
+                  onClick={handleClearHistory}
+                  className="p-1.5 rounded-lg hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
+                  title="Reiniciar conversación de hoy (la actual se guardará en el historial)"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 onClick={() => setIsMinimized(!isMinimized)}
                 className="p-1.5 rounded-lg hover:text-white hover:bg-white/5 transition-colors cursor-pointer"
@@ -459,188 +541,426 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
           {/* Body when expanded */}
           {!isMinimized && (
             <>
-              {/* Quick Prompt Chips */}
-              <div className="p-2.5 bg-[#090c12] border-b border-[#1b2232] flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleSendMessage('¿Cómo registro una tarea?')}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-emerald-300 hover:text-white border border-emerald-800/60 shrink-0 transition-colors cursor-pointer flex items-center gap-1"
-                >
-                  <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                  <span>¿Cómo registro una tarea?</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendMessage('¿Cuáles son mis tareas próximas a vencer y qué me aconsejas?')}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
-                >
-                  <Clock className="w-3 h-3 text-amber-400" />
-                  <span>Tareas por vencer</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendMessage('¿Cómo freno la repetición de una tarea fija mensual o semanal?')}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
-                >
-                  <RefreshCw className="w-3 h-3 text-purple-400" />
-                  <span>Frenar tarea fija</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendMessage('¿Cómo funcionan las Planillas Informativas de Personal Sin DISEP y Uniforme?')}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
-                >
-                  <BookOpen className="w-3 h-3 text-blue-400" />
-                  <span>Planillas Sin DISEP</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendMessage('¿Cómo agrego una observación en una tarea y uso el @ para mencionar a otros puestos?')}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
-                >
-                  <MessageSquare className="w-3 h-3 text-blue-400" />
-                  <span>Menciones con @</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSendMessage('¿Qué recuerdas de mí en tu memoria de contexto?')}
-                  className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-cyan-300 hover:text-white border border-cyan-800/60 shrink-0 transition-colors cursor-pointer flex items-center gap-1"
-                >
-                  <Brain className="w-3 h-3 text-cyan-400" />
-                  <span>¿Qué recuerdas de mí?</span>
-                </button>
-              </div>
-
-              {/* Messages Scroll Area */}
-              <div className="flex-1 p-4 overflow-y-auto space-y-3.5 bg-[#0b0e14]">
-                {messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`flex gap-2.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    {msg.sender === 'bono' && (
-                      <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white text-xs font-black shrink-0 mt-0.5 shadow">
-                        B
-                      </div>
-                    )}
-                    <div
-                      className={`max-w-[85%] rounded-2xl p-3 text-xs leading-relaxed shadow-sm ${
-                        msg.sender === 'user'
-                          ? 'bg-[#BE2629] text-white rounded-br-xs'
-                          : 'bg-[#141926] text-slate-200 border border-[#222a3d] rounded-bl-xs'
-                      }`}
+              {/* VISTA 1: CHAT ACTIVO DE HOY */}
+              {viewMode === 'chat' && (
+                <>
+                  {/* Quick Prompt Chips */}
+                  <div className="p-2.5 bg-[#090c12] border-b border-[#1b2232] flex items-center gap-1.5 overflow-x-auto scrollbar-none shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSendMessage('¿Cómo registro una tarea?')}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-emerald-300 hover:text-white border border-emerald-800/60 shrink-0 transition-colors cursor-pointer flex items-center gap-1"
                     >
-                      <div className="whitespace-pre-wrap font-sans">
-                        {renderFormattedMarkdown(msg.text)}
-                      </div>
+                      <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                      <span>¿Cómo registro una tarea?</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendMessage('¿Cuáles son mis tareas próximas a vencer y qué me aconsejas?')}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <Clock className="w-3 h-3 text-amber-400" />
+                      <span>Tareas por vencer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendMessage('¿Cómo freno la repetición de una tarea fija mensual o semanal?')}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3 text-purple-400" />
+                      <span>Frenar tarea fija</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendMessage('¿Cómo funcionan las Planillas Informativas de Personal Sin DISEP y Uniforme?')}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <BookOpen className="w-3 h-3 text-blue-400" />
+                      <span>Planillas Sin DISEP</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendMessage('¿Cómo agrego una observación en una tarea y uso el @ para mencionar a otros puestos?')}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-slate-300 hover:text-white border border-[#253046] shrink-0 transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <MessageSquare className="w-3 h-3 text-blue-400" />
+                      <span>Menciones con @</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendMessage('¿Qué recuerdas de mí en tu memoria de contexto?')}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#161c28] hover:bg-[#1e2638] text-cyan-300 hover:text-white border border-cyan-800/60 shrink-0 transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      <Brain className="w-3 h-3 text-cyan-400" />
+                      <span>¿Qué recuerdas de mí?</span>
+                    </button>
+                  </div>
 
-                      {msg.suggestedAction && (
-                        <div className="mt-2.5 pt-2 border-t border-white/10">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const act = msg.suggestedAction;
-                              if (!act) return;
-                              if (act.actionType === 'open_new_task' && onOpenNewTaskModal) {
-                                if (act.onClickTab && onNavigateTab) onNavigateTab(act.onClickTab);
-                                onOpenNewTaskModal();
-                                setIsMinimized(true);
-                                return;
-                              }
-                              if (act.actionType === 'open_new_expense' && onOpenNewExpenseModal) {
-                                if (act.onClickTab && onNavigateTab) onNavigateTab(act.onClickTab);
-                                onOpenNewExpenseModal();
-                                setIsMinimized(true);
-                                return;
-                              }
-                              if (act.actionType === 'open_pwa_modal' && onOpenPwaModal) {
-                                onOpenPwaModal();
-                                setIsMinimized(true);
-                                return;
-                              }
-                              if (act.onClickTab && onNavigateTab) {
-                                onNavigateTab(act.onClickTab);
-                                setIsMinimized(true);
-                              }
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#BE2629]/30 hover:bg-[#BE2629]/50 text-red-200 border border-[#BE2629]/60 text-[11px] font-bold cursor-pointer transition-colors shadow-sm"
-                          >
-                            <span>{msg.suggestedAction.label}</span>
-                            <span>→</span>
-                          </button>
+                  {/* Messages Scroll Area */}
+                  <div className="flex-1 p-4 overflow-y-auto space-y-3.5 bg-[#0b0e14]">
+                    {messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`flex gap-2.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        {msg.sender === 'bono' && (
+                          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white text-xs font-black shrink-0 mt-0.5 shadow">
+                            B
+                          </div>
+                        )}
+                        <div
+                          className={`max-w-[85%] rounded-2xl p-3 text-xs leading-relaxed shadow-sm ${
+                            msg.sender === 'user'
+                              ? 'bg-[#BE2629] text-white rounded-br-xs'
+                              : 'bg-[#141926] text-slate-200 border border-[#222a3d] rounded-bl-xs'
+                          }`}
+                        >
+                          <div className="whitespace-pre-wrap font-sans">
+                            {renderFormattedMarkdown(msg.text)}
+                          </div>
+
+                          {msg.suggestedAction && (
+                            <div className="mt-2.5 pt-2 border-t border-white/10">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const act = msg.suggestedAction;
+                                  if (!act) return;
+                                  if (act.actionType === 'open_new_task' && onOpenNewTaskModal) {
+                                    if (act.onClickTab && onNavigateTab) onNavigateTab(act.onClickTab);
+                                    onOpenNewTaskModal();
+                                    setIsMinimized(true);
+                                    return;
+                                  }
+                                  if (act.actionType === 'open_new_expense' && onOpenNewExpenseModal) {
+                                    if (act.onClickTab && onNavigateTab) onNavigateTab(act.onClickTab);
+                                    onOpenNewExpenseModal();
+                                    setIsMinimized(true);
+                                    return;
+                                  }
+                                  if (act.actionType === 'open_pwa_modal' && onOpenPwaModal) {
+                                    onOpenPwaModal();
+                                    setIsMinimized(true);
+                                    return;
+                                  }
+                                  if (act.onClickTab && onNavigateTab) {
+                                    onNavigateTab(act.onClickTab);
+                                    setIsMinimized(true);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#BE2629]/30 hover:bg-[#BE2629]/50 text-red-200 border border-[#BE2629]/60 text-[11px] font-bold cursor-pointer transition-colors shadow-sm"
+                              >
+                                <span>{msg.suggestedAction.label}</span>
+                                <span>→</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {msg.sourceGrounding && msg.sourceGrounding.length > 0 && (
+                            <div className="mt-2 pt-2 border-t border-white/10 text-[10px] text-slate-400">
+                              <span className="font-semibold block text-slate-300 mb-1 flex items-center gap-1">
+                                <Search className="w-3 h-3 text-emerald-400" />
+                                Fuentes de investigación externa:
+                              </span>
+                              <ul className="space-y-0.5 list-disc pl-3">
+                                {msg.sourceGrounding.map((src, i) => (
+                                  <li key={i} className="truncate">
+                                    {src}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[9px] opacity-60 font-mono">
+                            <span>{msg.sender === 'bono' ? (msg.modelLabel || 'BONO AI') : ''}</span>
+                            <span>{msg.timestamp}</span>
+                          </div>
                         </div>
-                      )}
-
-                      {msg.sourceGrounding && msg.sourceGrounding.length > 0 && (
-                        <div className="mt-2 pt-2 border-t border-white/10 text-[10px] text-slate-400">
-                          <span className="font-semibold block text-slate-300 mb-1 flex items-center gap-1">
-                            <Search className="w-3 h-3 text-emerald-400" />
-                            Fuentes de investigación externa:
-                          </span>
-                          <ul className="space-y-0.5 list-disc pl-3">
-                            {msg.sourceGrounding.map((src, i) => (
-                              <li key={i} className="truncate">
-                                {src}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-
-                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[9px] opacity-60 font-mono">
-                        <span>{msg.sender === 'bono' ? (msg.modelLabel || 'BONO AI') : ''}</span>
-                        <span>{msg.timestamp}</span>
+                        {msg.sender === 'user' && (
+                          <div className="w-7 h-7 rounded-xl bg-[#232d42] flex items-center justify-center text-slate-200 text-xs font-bold shrink-0 mt-0.5">
+                            {currentUser.name.charAt(0)}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                    {msg.sender === 'user' && (
-                      <div className="w-7 h-7 rounded-xl bg-[#232d42] flex items-center justify-center text-slate-200 text-xs font-bold shrink-0 mt-0.5">
-                        {currentUser.name.charAt(0)}
+                    ))}
+
+                    {isLoading && (
+                      <div className="flex items-center gap-2.5 text-xs text-slate-400 p-2">
+                        <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white text-xs font-black shrink-0 animate-pulse">
+                          B
+                        </div>
+                        <div className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#141926] border border-[#222a3d]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#BE2629] animate-bounce" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#BE2629] animate-bounce [animation-delay:0.2s]" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#BE2629] animate-bounce [animation-delay:0.4s]" />
+                          <span className="text-[11px] text-slate-400 ml-1">Bono está pensando...</span>
+                        </div>
                       </div>
                     )}
+                    <div ref={messagesEndRef} />
                   </div>
-                ))}
 
-                {isLoading && (
-                  <div className="flex items-center gap-2.5 text-xs text-slate-400 p-2">
-                    <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white text-xs font-black shrink-0 animate-pulse">
-                      B
+                  {/* Input Form */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendMessage();
+                    }}
+                    className="p-3 bg-[#111520] border-t border-[#20293b] flex items-center gap-2 shrink-0"
+                  >
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      value={inputValue}
+                      onChange={(e) => setInputValue(e.target.value)}
+                      placeholder="Escribe tu consulta o pide un consejo a Bono..."
+                      className="flex-1 bg-[#161c28] border border-[#263146] focus:border-[#BE2629] rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none transition-colors"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!inputValue.trim() || isLoading}
+                      className="p-2 rounded-xl bg-[#BE2629] hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow transition-all cursor-pointer shrink-0"
+                      title="Enviar mensaje"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </>
+              )}
+
+              {/* VISTA 2: LISTA DE HISTORIAL DE CONVERSACIONES POR DÍA */}
+              {viewMode === 'history_list' && (
+                <div className="flex-1 flex flex-col overflow-hidden bg-[#0b0e14]">
+                  {/* Banner explicativo */}
+                  <div className="p-3 bg-gradient-to-r from-[#141926] via-[#171f2e] to-[#141926] border-b border-[#222a3d] flex items-center justify-between text-xs text-slate-300 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="font-semibold text-white">Historial de conversaciones por día</span>
                     </div>
-                    <div className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#141926] border border-[#222a3d]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#BE2629] animate-bounce" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#BE2629] animate-bounce [animation-delay:0.2s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#BE2629] animate-bounce [animation-delay:0.4s]" />
-                      <span className="text-[11px] text-slate-400 ml-1">Bono está pensando...</span>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('chat')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#BE2629] text-white font-bold text-[11px] hover:brightness-110 cursor-pointer shadow-sm transition"
+                    >
+                      <span>Ir al chat de hoy</span>
+                      <span>→</span>
+                    </button>
+                  </div>
+
+                  {/* Buscador en historial */}
+                  {historySessions.length > 0 && (
+                    <div className="p-2.5 bg-[#0e121a] border-b border-[#1b2232] shrink-0">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                        <input
+                          type="text"
+                          value={historySearchQuery}
+                          onChange={(e) => setHistorySearchQuery(e.target.value)}
+                          placeholder="Buscar en conversaciones anteriores..."
+                          className="w-full bg-[#161c28] border border-[#263146] focus:border-[#BE2629] rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+                    {/* Tarjeta de la conversación activa de hoy */}
+                    <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#121824] to-[#161f30] border-2 border-emerald-500/40 shadow-md">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <h4 className="text-xs font-bold text-white">Hoy (Conversación Activa)</h4>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-800/60 text-[10px] font-bold text-emerald-300">
+                          {messages.length} {messages.length === 1 ? 'mensaje' : 'mensajes'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 line-clamp-2 italic mb-2.5">
+                        "{extractSessionPreview(messages)}"
+                      </p>
+                      <div className="flex items-center justify-between pt-2 border-t border-white/5">
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {formatDateDisplay(activeDateKey)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('chat')}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
+                        >
+                          <span>Abrir chat activo →</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Días anteriores archivados */}
+                    <div className="pt-2">
+                      <h5 className="text-[11px] uppercase tracking-wider font-bold text-slate-400 mb-2 flex items-center gap-1.5">
+                        <Archive className="w-3 h-3 text-amber-400" />
+                        <span>Días anteriores archivados</span>
+                      </h5>
+
+                      {filteredHistorySessions.length === 0 ? (
+                        <div className="text-center py-8 px-4 rounded-2xl bg-[#111520] border border-[#20293b] space-y-2">
+                          <Clock className="w-8 h-8 text-slate-500 mx-auto opacity-70" />
+                          <p className="text-xs font-semibold text-slate-300">
+                            {historySearchQuery ? 'No se encontraron conversaciones con esa búsqueda' : 'Aún no hay días anteriores archivados'}
+                          </p>
+                          <p className="text-[11px] text-slate-400 max-w-xs mx-auto leading-relaxed">
+                            Bono renueva el chat al comenzar cada jornada y archiva automáticamente la jornada previa aquí para que puedas consultar cualquier mensaje anterior.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {filteredHistorySessions.map((session) => (
+                            <div
+                              key={session.id}
+                              className="p-3 rounded-2xl bg-[#141926] hover:bg-[#182030] border border-[#232d42] hover:border-[#33425f] transition-all space-y-2"
+                            >
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                  <span className="text-xs font-bold text-white">
+                                    {session.dateDisplay}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="px-2 py-0.5 rounded-full bg-slate-800 text-[10px] font-mono text-slate-300">
+                                    {session.messageCount} msgs
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (window.confirm(`¿Deseas eliminar la conversación archivada del ${session.dateDisplay}?`)) {
+                                        const updated = deleteBonoHistorySession(currentUser.id, session.id);
+                                        setHistorySessions(updated);
+                                      }
+                                    }}
+                                    className="p-1 rounded-md text-slate-500 hover:text-red-400 hover:bg-red-950/40 transition cursor-pointer"
+                                    title="Eliminar esta conversación del historial"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <p className="text-[11px] text-slate-300 line-clamp-2 pl-5 italic">
+                                "{session.previewText}"
+                              </p>
+
+                              <div className="flex items-center justify-end pt-1.5 border-t border-white/5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedSession(session);
+                                    setViewMode('history_view');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold cursor-pointer transition shadow-sm"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>Leer conversación completa →</span>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
-                <div ref={messagesEndRef} />
-              </div>
+                </div>
+              )}
 
-              {/* Input Form */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSendMessage();
-                }}
-                className="p-3 bg-[#111520] border-t border-[#20293b] flex items-center gap-2 shrink-0"
-              >
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={inputValue}
-                  onChange={(e) => setInputValue(e.target.value)}
-                  placeholder="Escribe tu consulta o pide un consejo a Bono..."
-                  className="flex-1 bg-[#161c28] border border-[#263146] focus:border-[#BE2629] rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none transition-colors"
-                />
-                <button
-                  type="submit"
-                  disabled={!inputValue.trim() || isLoading}
-                  className="p-2 rounded-xl bg-[#BE2629] hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white shadow transition-all cursor-pointer shrink-0"
-                  title="Enviar mensaje"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
+              {/* VISTA 3: LECTURA DE CONVERSACIÓN ARCHIVADA */}
+              {viewMode === 'history_view' && (
+                <div className="flex-1 flex flex-col overflow-hidden bg-[#0b0e14]">
+                  {/* Banner de fecha archivada */}
+                  <div className="p-3 bg-gradient-to-r from-amber-950/60 via-[#1c1822] to-amber-950/60 border-b border-amber-800/40 flex items-center justify-between shrink-0">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('history_list')}
+                        className="p-1 rounded-lg bg-black/40 hover:bg-black/60 text-slate-300 hover:text-white cursor-pointer"
+                        title="Volver a la lista del historial"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <div>
+                        <h4 className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>{selectedSession?.dateDisplay}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold">
+                            Archivada
+                          </span>
+                        </h4>
+                        <p className="text-[10px] text-slate-400">
+                          {selectedSession?.messageCount} mensajes registrados
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('chat')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#BE2629] text-white text-[11px] font-bold hover:brightness-110 cursor-pointer shadow-sm transition"
+                    >
+                      <span>Chat de hoy</span>
+                      <span>→</span>
+                    </button>
+                  </div>
+
+                  {/* Mensajes archivados */}
+                  <div className="flex-1 p-4 overflow-y-auto space-y-3.5 bg-[#0b0e14]">
+                    {selectedSession?.messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`flex gap-2.5 ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        {msg.sender === 'bono' && (
+                          <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#BE2629] to-[#7f1316] flex items-center justify-center text-white text-xs font-black shrink-0 mt-0.5 shadow">
+                            B
+                          </div>
+                        )}
+                        <div
+                          className={`max-w-[85%] rounded-2xl p-3 text-xs leading-relaxed shadow-sm ${
+                            msg.sender === 'user'
+                              ? 'bg-[#BE2629] text-white rounded-br-xs'
+                              : 'bg-[#141926] text-slate-200 border border-[#222a3d] rounded-bl-xs'
+                          }`}
+                        >
+                          <div className="whitespace-pre-wrap font-sans">
+                            {renderFormattedMarkdown(msg.text)}
+                          </div>
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[9px] opacity-60 font-mono">
+                            <span>{msg.sender === 'bono' ? (msg.modelLabel || 'BONO AI') : ''}</span>
+                            <span>{msg.timestamp}</span>
+                          </div>
+                        </div>
+                        {msg.sender === 'user' && (
+                          <div className="w-7 h-7 rounded-xl bg-[#232d42] flex items-center justify-center text-slate-200 text-xs font-bold shrink-0 mt-0.5">
+                            {currentUser.name.charAt(0)}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Pie de solo lectura */}
+                  <div className="p-3 bg-[#111520] border-t border-[#20293b] flex items-center justify-between shrink-0">
+                    <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+                      <Archive className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Modo lectura de archivo</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('chat')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#BE2629] hover:brightness-110 text-white text-xs font-bold cursor-pointer transition shadow"
+                    >
+                      <span>Volver a la conversación de hoy</span>
+                      <span>→</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
