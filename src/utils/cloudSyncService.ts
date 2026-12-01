@@ -351,6 +351,7 @@ export function collectLocalSharedState(): Record<string, any> {
   const sharedKeys = [
     'invict_tasks',
     'invict_stopped_monthly_tasks',
+    'invict_renewed_periods',
     'invict_expenses',
     'invict_messages',
     'invict_personas',
@@ -420,7 +421,13 @@ function buildDomainScopedSnapshot(
         continue;
       }
       if (evtType === 'TASK_MUTATION') {
-        if (k !== 'invict_tasks' && k !== 'invict_stopped_monthly_tasks') delete snapshot[k];
+        if (
+          k !== 'invict_tasks' &&
+          k !== 'invict_stopped_monthly_tasks' &&
+          k !== 'invict_renewed_periods'
+        ) {
+          delete snapshot[k];
+        }
       } else if (evtType === 'SHEET_MUTATION') {
         // Strict per-sheet isolation so editing one sheet NEVER sends stale copies of other sheets!
         if (eventData && typeof eventData === 'object' && !Array.isArray(eventData) && 'period' in eventData && eventData.period) {
@@ -487,6 +494,21 @@ export function applyStateSnapshotToLocalStorage(snapshot: Record<string, any>):
   if (Array.isArray(snapshot[STORAGE_KEY_DELETED_RECORDS])) {
     markRecordIdsDeleted(snapshot[STORAGE_KEY_DELETED_RECORDS]);
     snapshot[STORAGE_KEY_DELETED_RECORDS] = getDeletedRecordIds();
+  }
+  if (Array.isArray(snapshot.invict_renewed_periods)) {
+    try {
+      const localRaw = localStorage.getItem('invict_renewed_periods');
+      const localArr = localRaw ? JSON.parse(localRaw) : [];
+      const mergedPeriods = Array.from(
+        new Set([
+          ...(Array.isArray(localArr) ? localArr : []),
+          ...snapshot.invict_renewed_periods,
+        ].filter((p: any) => typeof p === 'string' && /^\d{4}-\d{2}$/.test(p)))
+      ).sort();
+      snapshot.invict_renewed_periods = mergedPeriods;
+    } catch {
+      // fallback
+    }
   }
 
   const deletedTasksArr = getDeletedTaskIds();
@@ -809,7 +831,7 @@ function initRemoteSync() {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.map((k) => (k !== 'invict-cache-v21' ? window.caches.delete(k) : Promise.resolve(false)))
+          keys.map((k) => (k !== 'invict-cache-v22' ? window.caches.delete(k) : Promise.resolve(false)))
         )
       )
       .then(startInitialFetch)

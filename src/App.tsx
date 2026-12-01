@@ -58,6 +58,7 @@ import {
 } from './utils/authService';
 import {
   DEFAULT_PERIOD,
+  getCurrentPeriodString,
   formatPeriodName,
   formatCurrentFullDate,
   getTodayDateString,
@@ -75,11 +76,16 @@ import {
 import {
   ensureMonthHasFixedTasks,
   renewMonthFixedTasks,
+  projectActiveFixedTasksForPeriod,
+  resetMonthToStandardFixedTasks,
   buildWeeklyTaskInstancesForMonth,
   renewWeeklyFixedTasksForPeriod,
   getDayOfWeekLabel,
   getMonthlyTaskSeriesKey,
-  setMonthlyTaskStopped
+  setMonthlyTaskStopped,
+  isPeriodRenewed,
+  markPeriodRenewed,
+  mergeRenewedPeriods
 } from './utils/monthRenewalService';
 import { resetMonthDataToZero } from './data/managerialSheetsData';
 import { getEmailNotificationLogs } from './utils/emailAlertService';
@@ -194,7 +200,16 @@ export default function App() {
   useEffect(() => {
     const loadedDate = getTodayDateString();
     const id = setInterval(() => {
-      if (getTodayDateString() !== loadedDate) window.location.reload();
+      if (getTodayDateString() !== loadedDate) {
+        try {
+          if (getCurrentPeriodString() !== loadedDate.slice(0, 7)) {
+            sessionStorage.removeItem('invict_session_period');
+          }
+        } catch {
+          // ignore
+        }
+        window.location.reload();
+      }
     }, 60_000);
     return () => clearInterval(id);
   }, []);
@@ -299,6 +314,14 @@ export default function App() {
   }, [expenses]);
 
   // Real-time Cloud Synchronization Listener
+  const [hasInitialCloudSync, setHasInitialCloudSync] = useState(false);
+  const attemptedAutoRenewRef = React.useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const fallbackTimer = setTimeout(() => setHasInitialCloudSync(true), 5000);
+    return () => clearTimeout(fallbackTimer);
+  }, []);
+
   useEffect(() => {
     const unsubscribe = subscribeToCloudSync((payload) => {
       if (payload.authorEmail && payload.authorEmail !== '__initial__' && payload.authorEmail !== currentPersona.email) {
@@ -320,6 +343,9 @@ export default function App() {
         }
       }
       if (payload.stateSnapshot) {
+        if (Array.isArray(payload.stateSnapshot.invict_renewed_periods)) {
+          mergeRenewedPeriods(payload.stateSnapshot.invict_renewed_periods);
+        }
         if (Array.isArray(payload.stateSnapshot.invict_tasks)) {
           const incomingTasks = payload.stateSnapshot.invict_tasks;
           setTasks((prev) => mergeTaskLists(prev, incomingTasks, getDeletedTaskIds(), false));
@@ -341,6 +367,7 @@ export default function App() {
         if (Array.isArray(payload.stateSnapshot.invict_cloud_modifications)) {
           setCloudModifications(payload.stateSnapshot.invict_cloud_modifications);
         }
+        setHasInitialCloudSync(true);
       }
       if (payload.type === 'TASK_MUTATION' && Array.isArray(payload.data)) {
         const incomingData = payload.data;
@@ -633,25 +660,67 @@ export default function App() {
     });
   };
 
+  // Renovación automática mes a mes de tareas Fijas Mensuales y Fijas Semanales activas
+  // Solo se ejecuta una vez sincronizada la nube y una única vez por período (>= mes actual), con IDs determinísticos
+  useEffect(() => {
+    if (!hasInitialCloudSync) return;
+    if (!currentPeriod || currentPeriod < getCurrentPeriodString()) return;
+    if (isPeriodRenewed(currentPeriod) || attemptedAutoRenewRef.current.has(currentPeriod)) return;
+
+    attemptedAutoRenewRef.current.add(currentPeriod);
+    const { updatedTasks, monthlyAddedCount, weeklyAddedCount, totalAddedCount } =
+      projectActiveFixedTasksForPeriod(tasks, currentPeriod, getDeletedTaskIds());
+    markPeriodRenewed(currentPeriod);
+
+    if (totalAddedCount > 0) {
+      setTasks(updatedTasks);
+      broadcastCloudChange(
+        'TASK_MUTATION',
+        `Renovación automática de tareas fijas para ${formatPeriodName(currentPeriod)} (${monthlyAddedCount} mensuales, ${weeklyAddedCount} semanales)`,
+        {
+          name: currentPersona.name,
+          profile: currentPersona.profileType || 'operaciones',
+          email: currentPersona.email,
+        },
+        updatedTasks
+      );
+      showToast(
+        `✨ Se renovaron automáticamente ${monthlyAddedCount} tarea(s) fija(s) mensual(es) y ${weeklyAddedCount} semanal(es) para ${formatPeriodName(currentPeriod)}.`
+      );
+    }
+  }, [hasInitialCloudSync, currentPeriod]);
+
   const handlePeriodChange = (newPeriod: string) => {
     setCurrentPeriod(newPeriod);
   };
 
   const handleResetFixedTasks = () => {
-    const updated = renewMonthFixedTasks(currentPeriod, tasks);
-    setTasks(updated);
+    const { updatedTasks, monthlyAddedCount, weeklyAddedCount, totalAddedCount } =
+      projectActiveFixedTasksForPeriod(tasks, currentPeriod, getDeletedTaskIds());
+    markPeriodRenewed(currentPeriod);
+    if (totalAddedCount === 0) {
+      showToast(`Todas las tareas fijas mensuales y semanales activas ya figuran en ${formatPeriodName(currentPeriod)}.`);
+      return;
+    }
+    setTasks(updatedTasks);
     broadcastCloudChange(
       'TASK_MUTATION',
-      `Renovó tareas fijas de ${formatPeriodName(currentPeriod)}`,
+      `Renovó tareas fijas de ${formatPeriodName(currentPeriod)} (${monthlyAddedCount} mensuales, ${weeklyAddedCount} semanales)`,
       { name: currentPersona.name, profile: currentPersona.profileType, email: currentPersona.email },
-      updated
+      updatedTasks
     );
-    showToast(`Tareas fijas mensuales y semanales renovadas para ${formatPeriodName(currentPeriod)}`);
+    showToast(
+      `Se proyectaron ${monthlyAddedCount} tarea(s) fija(s) mensual(es) y ${weeklyAddedCount} semanal(es) para ${formatPeriodName(currentPeriod)}.`
+    );
   };
 
   const handleRenewWeeklyNextMonth = () => {
     const nextPeriod = getAdjacentPeriod(currentPeriod, 1);
-    const { updatedTasks, addedCount, seriesCount } = renewWeeklyFixedTasksForPeriod(tasks, nextPeriod);
+    const { updatedTasks, addedCount, seriesCount } = renewWeeklyFixedTasksForPeriod(
+      tasks,
+      nextPeriod,
+      getDeletedTaskIds()
+    );
     if (seriesCount === 0) {
       showToast('No hay tareas Fijas Semanales activas registradas para renovar al mes siguiente.');
       return;
@@ -681,7 +750,7 @@ export default function App() {
     if (!window.confirm(`¿Limpiar TODO lo realizado en ${label}?\n\nSe borrarán tareas, gastos, mensajes, chats con BONO y planillas del mes. Esta acción no se puede deshacer.`)) return;
     const [py, pm] = currentPeriod.split('-');
     const inPeriod = (d?: string) => !!d && (d.startsWith(currentPeriod) || d.includes(`/${pm}/${py}`));
-    const updatedTasks = renewMonthFixedTasks(currentPeriod, tasks);
+    const updatedTasks = resetMonthToStandardFixedTasks(tasks, currentPeriod, getDeletedTaskIds());
     setTasks(updatedTasks);
     setExpenses(prev => prev.filter(e => !inPeriod(e.date)));
     setMessages(prev => prev.filter(m => !inPeriod(m.timestamp)));

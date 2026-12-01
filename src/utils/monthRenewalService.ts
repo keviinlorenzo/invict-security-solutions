@@ -1,11 +1,59 @@
 import { Task } from '../types';
 import { STANDARD_FIXED_TASKS_TEMPLATE } from '../data/mockData';
+import { getAdjacentPeriod } from './dateUtils';
 
 const DAY_NAMES_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const STOPPED_MONTHLY_STORAGE_KEY = 'invict_stopped_monthly_tasks';
+export const RENEWED_PERIODS_STORAGE_KEY = 'invict_renewed_periods';
 
 export function getMonthlyTaskSeriesKey(area: string, title: string): string {
   return `${(area || '').trim().toUpperCase()}::${(title || '').trim().toLowerCase()}`;
+}
+
+function getTaskCompositeKey(area: string, assignee: string | undefined, title: string): string {
+  return `${(area || '').trim().toUpperCase()}::${(assignee || '').trim().toLowerCase()}::${(title || '').trim().toLowerCase()}`;
+}
+
+export function getRenewedPeriods(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(RENEWED_PERIODS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function isPeriodRenewed(period: string): boolean {
+  return getRenewedPeriods().includes(period);
+}
+
+export function markPeriodRenewed(period: string): string[] {
+  if (typeof window === 'undefined' || !period) return [];
+  try {
+    const current = getRenewedPeriods();
+    const merged = Array.from(new Set([...current, period])).sort();
+    localStorage.setItem(RENEWED_PERIODS_STORAGE_KEY, JSON.stringify(merged));
+    return merged;
+  } catch {
+    return [];
+  }
+}
+
+export function mergeRenewedPeriods(extraPeriods: string[]): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const current = getRenewedPeriods();
+    const validExtra = Array.isArray(extraPeriods)
+      ? extraPeriods.filter((p): p is string => typeof p === 'string' && /^\d{4}-\d{2}$/.test(p))
+      : [];
+    const merged = Array.from(new Set([...current, ...validExtra])).sort();
+    localStorage.setItem(RENEWED_PERIODS_STORAGE_KEY, JSON.stringify(merged));
+    return merged;
+  } catch {
+    return [];
+  }
 }
 
 export function getStoppedMonthlyTasksMap(): Record<string, string> {
@@ -153,7 +201,7 @@ export function buildWeeklyTaskInstancesForMonth(
   });
 }
 
-function buildDeterministicTaskSlug(area: string, title: string, assignee?: string): string {
+export function buildDeterministicTaskSlug(area: string, title: string, assignee?: string): string {
   const raw = `${area || ''}-${assignee || ''}-${title || ''}`
     .toLowerCase()
     .normalize('NFD')
@@ -168,38 +216,106 @@ function buildDeterministicTaskSlug(area: string, title: string, assignee?: stri
 }
 
 /**
+ * Encuentra el período fuente más reciente anterior a `targetPeriod` que contenga tareas
+ * de la naturaleza indicada (priorizando siempre el mes inmediatamente anterior).
+ */
+function findSourcePeriodForNature(
+  existingTasks: Task[],
+  targetPeriod: string,
+  nature: 'Fija Mensual' | 'Fija Semanal'
+): string | null {
+  const prevPeriod = getAdjacentPeriod(targetPeriod, -1);
+  const candidatePeriods = new Set<string>();
+
+  for (const t of existingTasks) {
+    const tNature = t.nature || 'Fija Mensual';
+    if (tNature !== nature) continue;
+    const p = t.monthPeriod || '';
+    if (!/^\d{4}-\d{2}$/.test(p) || p >= targetPeriod) continue;
+    candidatePeriods.add(p);
+  }
+
+  if (candidatePeriods.has(prevPeriod)) return prevPeriod;
+  const sortedDesc = Array.from(candidatePeriods).sort((a, b) => b.localeCompare(a));
+  return sortedDesc[0] || null;
+}
+
+/**
  * Renueva / proyecta todas las tareas Fijas Semanales activas (cuya repetición no fue detenida)
- * para todas las semanas del período `targetPeriod` (solo cuando el usuario presiona explícitamente el botón de renovar).
+ * para todas las semanas del período `targetPeriod`, usando IDs determinísticos y respetando tombstones.
  */
 export function renewWeeklyFixedTasksForPeriod(
   existingTasks: Task[],
-  targetPeriod: string
+  targetPeriod: string,
+  deletedTaskIds: string[] = []
 ): { updatedTasks: Task[]; addedCount: number; seriesCount: number } {
-  const getSeriesCompositeKey = (t: Task) =>
-    `${(t.area || '').trim().toUpperCase()}::${(t.assignee || '').trim().toLowerCase()}::${(t.title || '').trim().toLowerCase()}`;
+  const deletedSet = new Set(deletedTaskIds);
+  const sourcePeriod = findSourcePeriodForNature(existingTasks, targetPeriod, 'Fija Semanal');
 
+  // Recolectar series detenidas en cualquier período <= targetPeriod
   const stoppedSeriesIds = new Set(
     existingTasks
-      .filter(t => t.nature === 'Fija Semanal' && t.weeklyRecurrenceStopped && t.weeklySeriesId)
+      .filter(
+        t =>
+          t.nature === 'Fija Semanal' &&
+          t.weeklyRecurrenceStopped &&
+          t.weeklySeriesId &&
+          (t.monthPeriod || '2026-10') <= targetPeriod
+      )
       .map(t => t.weeklySeriesId!)
   );
   const stoppedCompositeKeys = new Set(
     existingTasks
-      .filter(t => t.nature === 'Fija Semanal' && t.weeklyRecurrenceStopped)
-      .map(t => getSeriesCompositeKey(t))
+      .filter(
+        t =>
+          t.nature === 'Fija Semanal' &&
+          t.weeklyRecurrenceStopped &&
+          (t.monthPeriod || '2026-10') <= targetPeriod
+      )
+      .map(t => getTaskCompositeKey(t.area, t.assignee, t.title))
   );
 
+  // Tomar series activas del período fuente (y también de targetPeriod por si se reactivó una serie en el mes actual)
+  const allowedPeriods = new Set<string>([targetPeriod]);
+  if (sourcePeriod) allowedPeriods.add(sourcePeriod);
+
   const seriesMap = new Map<string, Task>();
+  const compKeyToSeriesKey = new Map<string, string>();
+
+  // Primera pasada: registrar las que tienen weeklySeriesId explícito
   existingTasks.forEach(t => {
     if (t.nature !== 'Fija Semanal') return;
+    if (!allowedPeriods.has(t.monthPeriod || '')) return;
     if (t.weeklyRecurrenceStopped) return;
     if (t.weeklySeriesId && stoppedSeriesIds.has(t.weeklySeriesId)) return;
-    const compKey = getSeriesCompositeKey(t);
+    const compKey = getTaskCompositeKey(t.area, t.assignee, t.title);
     if (stoppedCompositeKeys.has(compKey)) return;
-    const key = t.weeklySeriesId || compKey;
-    const prev = seriesMap.get(key);
-    if (!prev || (t.monthPeriod || '') >= (prev.monthPeriod || '')) {
-      seriesMap.set(key, t);
+    if (!t.weeklySeriesId) return;
+
+    const prev = seriesMap.get(t.weeklySeriesId);
+    const isNewer =
+      !prev ||
+      (t.monthPeriod || '') > (prev.monthPeriod || '') ||
+      ((t.monthPeriod || '') === (prev.monthPeriod || '') && (t.dueDate || '') >= (prev.dueDate || ''));
+    if (isNewer) {
+      seriesMap.set(t.weeklySeriesId, t);
+    }
+    compKeyToSeriesKey.set(compKey, t.weeklySeriesId);
+  });
+
+  // Segunda pasada: tareas semanales sin weeklySeriesId (fusionar si coinciden en compKey con una serie existente)
+  existingTasks.forEach(t => {
+    if (t.nature !== 'Fija Semanal') return;
+    if (!allowedPeriods.has(t.monthPeriod || '')) return;
+    if (t.weeklyRecurrenceStopped) return;
+    if (t.weeklySeriesId) return;
+    const compKey = getTaskCompositeKey(t.area, t.assignee, t.title);
+    if (stoppedCompositeKeys.has(compKey)) return;
+    if (compKeyToSeriesKey.has(compKey)) return;
+
+    const prev = seriesMap.get(compKey);
+    if (!prev || (t.dueDate || '') >= (prev.dueDate || '')) {
+      seriesMap.set(compKey, t);
     }
   });
 
@@ -221,17 +337,26 @@ export function renewWeeklyFixedTasksForPeriod(
 
     weekDates.forEach((dateStr, idx) => {
       const deterministicId = `task-wk-${targetPeriod}-w${idx + 1}-${slug}`;
-      const alreadyExists = existingTasks.some(
-        existing =>
-          existing.id === deterministicId ||
-          (existing.nature === 'Fija Semanal' &&
-            (existing.monthPeriod || '2026-10') === targetPeriod &&
-            existing.dueDate === dateStr &&
-            (existing.weeklySeriesId === seriesId ||
-              (existing.area === templateTask.area &&
-                (existing.assignee || '').toLowerCase().trim() === (templateTask.assignee || '').toLowerCase().trim() &&
-                existing.title.toLowerCase().trim() === templateTask.title.toLowerCase().trim())))
-      );
+      if (deletedSet.has(deterministicId)) return;
+
+      const alreadyExists =
+        existingTasks.some(
+          existing =>
+            existing.id === deterministicId ||
+            (existing.nature === 'Fija Semanal' &&
+              (existing.monthPeriod || '2026-10') === targetPeriod &&
+              existing.dueDate === dateStr &&
+              (existing.weeklySeriesId === seriesId ||
+                getTaskCompositeKey(existing.area, existing.assignee, existing.title) ===
+                  getTaskCompositeKey(templateTask.area, templateTask.assignee, templateTask.title)))
+        ) ||
+        newWeeklyTasks.some(
+          added =>
+            added.id === deterministicId ||
+            (added.dueDate === dateStr &&
+              getTaskCompositeKey(added.area, added.assignee, added.title) ===
+                getTaskCompositeKey(templateTask.area, templateTask.assignee, templateTask.title))
+        );
 
       if (!alreadyExists) {
         newWeeklyTasks.push({
@@ -256,6 +381,7 @@ export function renewWeeklyFixedTasksForPeriod(
           category: templateTask.category || 'Administrativo',
           commentsCount: 0,
           comments: [],
+          lastModifiedAction: 'Renovación automática semanal',
           updatedAtMs: now,
         });
       }
@@ -270,75 +396,97 @@ export function renewWeeklyFixedTasksForPeriod(
 }
 
 /**
- * Construye las tareas Fijas Mensuales activas (tanto de plantilla como creadas por usuarios en meses previos)
- * excluyendo todas aquellas cuya repetición mensual haya sido frenada desde ese período o antes.
+ * Construye las tareas Fijas Mensuales activas para `targetPeriod` a partir de las tareas reales
+ * del mes inmediatamente anterior (o el período anterior más reciente con fijas mensuales),
+ * usando IDs 100% determinísticos y respetando detenciones y tombstones de eliminación.
  */
 function buildActiveMonthlyFixedTasksForPeriod(
   existingTasks: Task[],
-  targetPeriod: string
+  targetPeriod: string,
+  deletedTaskIds: string[] = []
 ): Task[] {
   const [yearStr, monthStr] = targetPeriod.split('-');
   const year = parseInt(yearStr, 10);
   const month = parseInt(monthStr, 10);
   const maxDaysInMonth = !isNaN(year) && !isNaN(month) ? new Date(year, month, 0).getDate() : 28;
+  const deletedSet = new Set(deletedTaskIds);
+  const now = Date.now();
 
   const clampDay = (dayStr: string): string => {
     const d = Math.min(maxDaysInMonth, Math.max(1, parseInt(dayStr, 10) || 15));
     return String(d).padStart(2, '0');
   };
 
-  // 1. Tareas de la plantilla base que no hayan sido frenadas
-  const fromStandardTemplate: Task[] = STANDARD_FIXED_TASKS_TEMPLATE.filter(
-    template => !isMonthlyTaskStoppedForPeriod(template.area, template.title, targetPeriod, existingTasks)
-  ).map((template, idx) => {
-    const startDay = clampDay(template.startDate || '01');
-    const dueDay = clampDay(template.dueDate || '15');
-    return {
-      id: `task-${targetPeriod}-${idx + 1}-${Date.now()}`,
-      area: template.area,
-      title: template.title,
-      assignee: template.assignee,
-      assigneeEmail: template.assigneeEmail,
-      status: 'No iniciada',
-      priority: template.priority,
-      nature: 'Fija Mensual',
-      monthlyRecurrenceStopped: false,
-      shiftType: template.shiftType || 'General',
-      objectiveLocation: template.objectiveLocation || 'Base Central Maipú',
-      monthPeriod: targetPeriod,
-      startDate: `${yearStr}-${monthStr}-${startDay}`,
-      dueDate: `${yearStr}-${monthStr}-${dueDay}`,
-      notes: template.notes,
-      category: template.category,
-      commentsCount: 0,
-    };
-  });
+  const sourcePeriod = findSourcePeriodForNature(existingTasks, targetPeriod, 'Fija Mensual');
 
-  const addedKeys = new Set(
-    fromStandardTemplate.map(t => getMonthlyTaskSeriesKey(t.area, t.title))
-  );
+  // Si no existe ninguna tarea previa en el sistema, usar plantilla base estándar
+  if (!sourcePeriod) {
+    if (existingTasks.length > 0) return [];
+    return STANDARD_FIXED_TASKS_TEMPLATE.filter(
+      template => !isMonthlyTaskStoppedForPeriod(template.area, template.title, targetPeriod, existingTasks)
+    )
+      .map(template => {
+        const slug = buildDeterministicTaskSlug(template.area, template.title, template.assignee);
+        const deterministicId = `task-fm-${targetPeriod}-${slug}`;
+        const startDay = clampDay(template.startDate || '01');
+        const dueDay = clampDay(template.dueDate || '15');
+        return {
+          id: deterministicId,
+          area: template.area,
+          title: template.title,
+          assignee: template.assignee,
+          assigneeEmail: template.assigneeEmail,
+          status: 'No iniciada' as const,
+          priority: template.priority,
+          nature: 'Fija Mensual' as const,
+          monthlyRecurrenceStopped: false,
+          shiftType: template.shiftType || 'General',
+          objectiveLocation: template.objectiveLocation || 'Base Central Maipú',
+          monthPeriod: targetPeriod,
+          startDate: `${yearStr}-${monthStr}-${startDay}`,
+          dueDate: `${yearStr}-${monthStr}-${dueDay}`,
+          notes: template.notes,
+          category: template.category,
+          commentsCount: 0,
+          comments: [],
+          lastModifiedAction: 'Renovación automática mensual',
+          updatedAtMs: now,
+        };
+      })
+      .filter(t => !deletedSet.has(t.id));
+  }
 
-  // 2. Tareas Fijas Mensuales creadas por usuarios en períodos anteriores que sigan con repetición activa
-  const customMonthlyMap = new Map<string, Task>();
+  // Recolectar tareas Fijas Mensuales activas del período fuente (deduplicadas por área+responsable+título)
+  const monthlyMap = new Map<string, Task>();
   existingTasks.forEach(t => {
     if ((t.nature || 'Fija Mensual') !== 'Fija Mensual') return;
+    if ((t.monthPeriod || '') !== sourcePeriod) return;
     if (t.monthlyRecurrenceStopped) return;
-    const tPeriod = t.monthPeriod || '2026-10';
-    if (tPeriod >= targetPeriod) return;
-    const key = getMonthlyTaskSeriesKey(t.area, t.title);
-    if (addedKeys.has(key)) return;
     if (isMonthlyTaskStoppedForPeriod(t.area, t.title, targetPeriod, existingTasks)) return;
-    const prev = customMonthlyMap.get(key);
-    if (!prev || (t.monthPeriod || '') >= (prev.monthPeriod || '')) {
-      customMonthlyMap.set(key, t);
+
+    const compKey = getTaskCompositeKey(t.area, t.assignee, t.title);
+    const prev = monthlyMap.get(compKey);
+    if (!prev || (t.updatedAtMs || 0) >= (prev.updatedAtMs || 0)) {
+      monthlyMap.set(compKey, t);
     }
   });
 
-  const fromCustomMonthly: Task[] = Array.from(customMonthlyMap.values()).map((t, idx) => {
-    const rawDueDay = (t.dueDate || '').split('-')[2] || '15';
-    const dueDay = clampDay(rawDueDay);
-    return {
-      id: `task-custm-${targetPeriod}-${idx + 1}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+  const projected: Task[] = [];
+  monthlyMap.forEach(t => {
+    const slug = buildDeterministicTaskSlug(t.area, t.title, t.assignee);
+    const deterministicId = `task-fm-${targetPeriod}-${slug}`;
+    if (deletedSet.has(deterministicId)) return;
+
+    const rawDueParts = (t.dueDate || '').split('-');
+    const dueDay = rawDueParts.length === 3 && rawDueParts[2] ? clampDay(rawDueParts[2]) : '';
+    const computedDueDate = dueDay ? `${yearStr}-${monthStr}-${dueDay}` : '';
+
+    const rawStartParts = (t.startDate || '').split('-');
+    const rawStartDay = rawStartParts.length === 3 && rawStartParts[2] ? clampDay(rawStartParts[2]) : '01';
+    const effectiveStartDay = dueDay && parseInt(rawStartDay, 10) > parseInt(dueDay, 10) ? '01' : rawStartDay;
+
+    projected.push({
+      id: deterministicId,
       area: t.area,
       title: t.title,
       assignee: t.assignee,
@@ -350,28 +498,79 @@ function buildActiveMonthlyFixedTasksForPeriod(
       shiftType: t.shiftType || 'General',
       objectiveLocation: t.objectiveLocation || 'Base Central Maipú',
       monthPeriod: targetPeriod,
-      startDate: `${yearStr}-${monthStr}-01`,
-      dueDate: `${yearStr}-${monthStr}-${dueDay}`,
+      startDate: `${yearStr}-${monthStr}-${effectiveStartDay}`,
+      dueDate: computedDueDate,
       notes: t.notes,
       category: t.category,
       commentsCount: 0,
-    };
+      comments: [],
+      lastModifiedAction: 'Renovación automática mensual',
+      updatedAtMs: now,
+    });
   });
 
-  return [...fromStandardTemplate, ...fromCustomMonthly];
+  return projected;
+}
+
+/**
+ * Proyecta de forma NO DESTRUCTIVA todas las tareas Fijas Mensuales y Fijas Semanales activas
+ * del mes anterior hacia `targetPeriod`. Preserva todas las tareas existentes del mes
+ * (variables, imprevistos, completadas, etc.) y jamás duplica ni resucita tareas borradas.
+ */
+export function projectActiveFixedTasksForPeriod(
+  existingTasks: Task[],
+  targetPeriod: string,
+  deletedTaskIds: string[] = []
+): {
+  updatedTasks: Task[];
+  monthlyAddedCount: number;
+  weeklyAddedCount: number;
+  totalAddedCount: number;
+} {
+  const candidatesMonthly = buildActiveMonthlyFixedTasksForPeriod(existingTasks, targetPeriod, deletedTaskIds);
+  const existingInTarget = existingTasks.filter(t => (t.monthPeriod || '') === targetPeriod);
+
+  const missingMonthly = candidatesMonthly.filter(cand => {
+    const candCompKey = getTaskCompositeKey(cand.area, cand.assignee, cand.title);
+    const candAreaTitle = getMonthlyTaskSeriesKey(cand.area, cand.title);
+    return !existingInTarget.some(
+      ex =>
+        ex.id === cand.id ||
+        getTaskCompositeKey(ex.area, ex.assignee, ex.title) === candCompKey ||
+        ((ex.nature || 'Fija Mensual') === 'Fija Mensual' &&
+          getMonthlyTaskSeriesKey(ex.area, ex.title) === candAreaTitle &&
+          (ex.assignee || '').trim().toLowerCase() === (cand.assignee || '').trim().toLowerCase())
+    );
+  });
+
+  const withMonthly = [...existingTasks, ...missingMonthly];
+  const weeklyRes = renewWeeklyFixedTasksForPeriod(withMonthly, targetPeriod, deletedTaskIds);
+
+  return {
+    updatedTasks: weeklyRes.updatedTasks,
+    monthlyAddedCount: missingMonthly.length,
+    weeklyAddedCount: weeklyRes.addedCount,
+    totalAddedCount: missingMonthly.length + weeklyRes.addedCount,
+  };
 }
 
 export function ensureMonthTasks(existingTasks: Task[], _targetPeriod: string): Task[] {
-  // NUNCA auto-generar ni clonar tareas silenciosamente al recargar la página o cambiar de mes.
-  // La creación o renovación de tareas sólo ocurre por acción explícita del usuario.
   return existingTasks;
 }
 
-export function resetMonthToStandardFixedTasks(existingTasks: Task[], targetPeriod: string): Task[] {
+/**
+ * Limpieza destructiva (solo usada por el botón explícito "Limpiar Mes" de Gerencia):
+ * elimina las tareas del período y deja únicamente las tareas fijas activas renovadas.
+ */
+export function resetMonthToStandardFixedTasks(
+  existingTasks: Task[],
+  targetPeriod: string,
+  deletedTaskIds: string[] = []
+): Task[] {
   const otherMonthTasks = existingTasks.filter(t => (t.monthPeriod || '2026-10') !== targetPeriod);
-  const cleanFixedTasks = buildActiveMonthlyFixedTasksForPeriod(existingTasks, targetPeriod);
+  const cleanFixedTasks = buildActiveMonthlyFixedTasksForPeriod(existingTasks, targetPeriod, deletedTaskIds);
   const baseWithMonthly = [...otherMonthTasks, ...cleanFixedTasks];
-  const { updatedTasks } = renewWeeklyFixedTasksForPeriod(baseWithMonthly, targetPeriod);
+  const { updatedTasks } = renewWeeklyFixedTasksForPeriod(baseWithMonthly, targetPeriod, deletedTaskIds);
   return updatedTasks;
 }
 
@@ -379,6 +578,10 @@ export function ensureMonthHasFixedTasks(period: string, tasks: Task[]): Task[] 
   return ensureMonthTasks(tasks, period);
 }
 
-export function renewMonthFixedTasks(period: string, tasks: Task[]): Task[] {
-  return resetMonthToStandardFixedTasks(tasks, period);
+export function renewMonthFixedTasks(
+  period: string,
+  tasks: Task[],
+  deletedTaskIds: string[] = []
+): Task[] {
+  return projectActiveFixedTasksForPeriod(tasks, period, deletedTaskIds).updatedTasks;
 }
