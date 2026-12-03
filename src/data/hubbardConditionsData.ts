@@ -346,15 +346,33 @@ export const HUBBARD_CONDITIONS: Record<HubbardConditionId, HubbardConditionForm
   },
 };
 
+export interface HubbardEvaluationOptions {
+  /** Tipo de estadística para aplicar umbrales coherentes con la naturaleza del indicador */
+  metricKind?: 'efficiency' | 'workload' | 'financial';
+  /** Cuota / meta esperada por punto graficado (ej: 90 para eficacia %, cuota semanal para carga) */
+  quota?: number;
+  /** Valor consolidado real del período completo (ej: 95% de eficacia mensual) */
+  overallValue?: number;
+  /** Si es una métrica operativa/de acciones (usa Fórmula de Afluencia de Acción) */
+  isActionMetric?: boolean;
+}
+
 /**
  * Función que determina automáticamente la Condición Operativa Hubbard
- * basándose en la tendencia de una serie de datos numéricos.
+ * basándose en la tendencia real, el nivel respecto a la cuota/meta y la estabilidad
+ * de la serie, evitando falsas alertas de "Peligro" ante fluctuaciones normales en niveles altos.
  */
-export function determineHubbardCondition(values: number[]): {
+export function determineHubbardCondition(
+  values: number[],
+  options: HubbardEvaluationOptions = {}
+): {
   condition: HubbardConditionFormula;
   slopePercentage: number;
   label: string;
 } {
+  const { metricKind = 'workload', quota, overallValue, isActionMetric = false } = options;
+  const afluenciaFormula = isActionMetric ? HUBBARD_CONDITIONS.afluencia_accion : HUBBARD_CONDITIONS.afluencia;
+
   if (!values || values.length === 0) {
     return {
       condition: HUBBARD_CONDITIONS.inexistencia,
@@ -402,42 +420,192 @@ export function determineHubbardCondition(values: number[]): {
 
   // 3. Pendiente ponderada final que refleja visualmente la dirección de la línea
   const effectiveSlope = Math.round(0.65 * trendTotalChange + 0.35 * totalChange);
+  const signedSlope = `${effectiveSlope >= 0 ? '+' : ''}${effectiveSlope}%`;
 
-  // Comprobar Condición de Poder: nivel elevado y sostenido (ej: eficacia >= 85% promedio y sin caída)
-  const isHighEfficacy = meanY >= 85 && last >= 85 && effectiveSlope >= -2;
-  const isSustainedHigh = valid.slice(-3).every((v) => v >= 85) && effectiveSlope >= -2;
+  // =========================================================================
+  // MODO 1: EFICACIA OPERATIVA (% acotado entre 0 y 100, meta típica 90%)
+  // =========================================================================
+  if (metricKind === 'efficiency') {
+    const targetEff = quota ?? 90;
+    const effectiveLevel = overallValue !== undefined ? overallValue : meanY;
+    const lastDropPts = n >= 2 ? valid[n - 2] - last : 0;
 
-  if (isHighEfficacy || isSustainedHigh) {
-    return {
-      condition: HUBBARD_CONDITIONS.poder,
-      slopePercentage: effectiveSlope,
-      label: `Consolidación de Poder (${effectiveSlope >= 0 ? '+' : ''}${effectiveSlope}%)`,
-    };
-  }
+    // PELIGRO REAL:
+    // - Cierre crítico (< 50% de resolución), o
+    // - Desplome severo (caída >= 30% en tendencia o >= 35 pts en el último tramo) quedando por debajo de 70%, o
+    // - Promedio crónicamente crítico (< 55% con cierre < 60%)
+    const isRealDanger =
+      last < 50 ||
+      (effectiveSlope <= -30 && last < 70) ||
+      (lastDropPts >= 35 && last < 70) ||
+      (effectiveLevel < 55 && last < 60);
 
-  if (effectiveSlope > 12) {
-    return {
-      condition: HUBBARD_CONDITIONS.afluencia,
-      slopePercentage: effectiveSlope,
-      label: `Tendencia en Afluencia (+${effectiveSlope}%)`,
-    };
-  } else if (effectiveSlope >= 1 && effectiveSlope <= 12) {
-    return {
-      condition: HUBBARD_CONDITIONS.normal,
-      slopePercentage: effectiveSlope,
-      label: `Tendencia de Aumento Normal (+${effectiveSlope}%)`,
-    };
-  } else if (effectiveSlope < 1 && effectiveSlope >= -8) {
+    if (isRealDanger) {
+      return {
+        condition: HUBBARD_CONDITIONS.peligro_superior,
+        slopePercentage: effectiveSlope,
+        label: `Peligro Crítico: eficacia en ${last}% (${signedSlope})`,
+      };
+    }
+
+    // PODER:
+    // Nivel elevado y sostenido en torno o por encima de la meta (ej: 100-100-100-88 con 95% real, o 100-100-90-89 con 93% real)
+    const isPower =
+      effectiveLevel >= targetEff &&
+      last >= Math.max(85, targetEff - 5) &&
+      meanY >= targetEff - 2 &&
+      lastDropPts < 20;
+
+    if (isPower) {
+      return {
+        condition: HUBBARD_CONDITIONS.poder,
+        slopePercentage: effectiveSlope,
+        label: `Consolidación de Poder (${Math.round(effectiveLevel)}% eficacia · ${signedSlope})`,
+      };
+    }
+
+    // AFLUENCIA DE ACCIÓN: salto pronunciado hacia arriba alcanzando buen nivel
+    if (effectiveSlope >= 18 && last >= 75) {
+      return {
+        condition: afluenciaFormula,
+        slopePercentage: effectiveSlope,
+        label: `Afluencia Operativa (${signedSlope})`,
+      };
+    }
+
+    // OPERACIÓN NORMAL:
+    // Desempeño estable y saludable (>= 75% actual y >= 75% promedio, sin desplome brusco), o tendencia ascendente >= 65%
+    if ((last >= 75 && meanY >= 75 && lastDropPts < 20) || (effectiveSlope >= 1 && last >= 65)) {
+      return {
+        condition: HUBBARD_CONDITIONS.normal,
+        slopePercentage: effectiveSlope,
+        label: `Operación Normal y Estable (${Math.round(effectiveLevel)}% · ${signedSlope})`,
+      };
+    }
+
+    // EMERGENCIA:
+    // Eficacia por debajo del estándar operativo (50% a 74%) o declive moderado que requiere corrección preventiva
     return {
       condition: HUBBARD_CONDITIONS.emergencia,
       slopePercentage: effectiveSlope,
-      label: `Tendencia en Emergencia (${effectiveSlope}%)`,
+      label: `Condición de Emergencia: eficacia en ${last}% (${signedSlope})`,
     };
-  } else {
+  }
+
+  // =========================================================================
+  // MODO 2: CARGA LABORAL / PRODUCCIÓN DE TAREAS (unidades por semana/mes)
+  // =========================================================================
+  if (metricKind === 'workload') {
+    const pointQuota = quota !== undefined && quota > 0 ? quota : 1;
+
+    // PELIGRO REAL:
+    // - Paralización a cero habiendo tenido actividad previa, o
+    // - Caída abrupta severa (<= -40%) cayendo por debajo de la cuota o a menos de la mitad del promedio
+    const isRealDanger =
+      (last === 0 && meanY > 0) ||
+      (effectiveSlope <= -40 && (last < pointQuota || last < meanY * 0.5));
+
+    if (isRealDanger) {
+      return {
+        condition: HUBBARD_CONDITIONS.peligro_superior,
+        slopePercentage: effectiveSlope,
+        label: `Peligro: caída severa de producción (${signedSlope})`,
+      };
+    }
+
+    // AFLUENCIA DE ACCIÓN: subida pronunciada y empinada de producción por encima de la cuota
+    if (effectiveSlope >= 35 && last >= pointQuota) {
+      return {
+        condition: afluenciaFormula,
+        slopePercentage: effectiveSlope,
+        label: `Tendencia en Afluencia (${signedSlope})`,
+      };
+    }
+
+    // PODER:
+    // Producción sostenidamente alta y consolidada por encima de la cuota en los últimos períodos sin colapso
+    const recentSlice = valid.slice(-3);
+    const isPower =
+      meanY >= pointQuota * 1.5 &&
+      last >= pointQuota * 1.25 &&
+      recentSlice.every((v) => v >= pointQuota) &&
+      effectiveSlope >= -18;
+
+    if (isPower) {
+      return {
+        condition: HUBBARD_CONDITIONS.poder,
+        slopePercentage: effectiveSlope,
+        label: `Producción Sostenida en Poder (${signedSlope})`,
+      };
+    }
+
+    // AFLUENCIA DE ACCIÓN (crecimiento fuerte entre +20% y +34%)
+    if (effectiveSlope >= 20 && last >= pointQuota) {
+      return {
+        condition: afluenciaFormula,
+        slopePercentage: effectiveSlope,
+        label: `Tendencia en Afluencia (${signedSlope})`,
+      };
+    }
+
+    // OPERACIÓN NORMAL:
+    // Producción estable cumpliendo la cuota sin caída brusca, o crecimiento gradual
+    if ((last >= pointQuota && effectiveSlope >= -25) || (effectiveSlope >= 1 && last >= pointQuota * 0.75)) {
+      return {
+        condition: HUBBARD_CONDITIONS.normal,
+        slopePercentage: effectiveSlope,
+        label: `Operación Normal (${signedSlope})`,
+      };
+    }
+
+    // EMERGENCIA: volumen por debajo de cuota o declive moderado (-25% a -40%)
+    return {
+      condition: HUBBARD_CONDITIONS.emergencia,
+      slopePercentage: effectiveSlope,
+      label: `Tendencia en Emergencia (${signedSlope})`,
+    };
+  }
+
+  // =========================================================================
+  // MODO 3: FINANCIERO ($ ARS Facturación / Margen)
+  // =========================================================================
+  const finQuota = quota ?? 0;
+
+  if ((last === 0 && meanY > 0) || effectiveSlope <= -25) {
     return {
       condition: HUBBARD_CONDITIONS.peligro_superior,
       slopePercentage: effectiveSlope,
-      label: `Tendencia en Peligro (${effectiveSlope}%)`,
+      label: `Peligro Financiero (${signedSlope})`,
     };
   }
+
+  if (effectiveSlope >= 15) {
+    return {
+      condition: HUBBARD_CONDITIONS.afluencia,
+      slopePercentage: effectiveSlope,
+      label: `Afluencia Financiera (${signedSlope})`,
+    };
+  }
+
+  if (finQuota > 0 && meanY >= finQuota && last >= finQuota && effectiveSlope >= -5) {
+    return {
+      condition: HUBBARD_CONDITIONS.poder,
+      slopePercentage: effectiveSlope,
+      label: `Consolidación Financiera en Poder (${signedSlope})`,
+    };
+  }
+
+  if (effectiveSlope >= -5) {
+    return {
+      condition: HUBBARD_CONDITIONS.normal,
+      slopePercentage: effectiveSlope,
+      label: `Operación Financiera Normal (${signedSlope})`,
+    };
+  }
+
+  return {
+    condition: HUBBARD_CONDITIONS.emergencia,
+    slopePercentage: effectiveSlope,
+    label: `Emergencia Financiera (${signedSlope})`,
+  };
 }

@@ -214,15 +214,18 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
       margin: { left: 14, right: 14 },
     });
 
-    // Tabla de Desglose por Puestos
-    const postRows = statsData.allPostsList.map((p) => [
-      p.areaName,
-      `${p.responsible} (${p.role})`,
-      `${p.totalTasks} tareas (${p.completedTasks} ejec.)`,
-      `${p.efficiencyPercentage}%`,
-      p.workloadSeries.currentCondition.badgeTitle,
-      `${p.workloadSeries.slopePercentage >= 0 ? '+' : ''}${p.workloadSeries.slopePercentage}%`,
-    ]);
+    // Tabla de Desglose por Puestos (usa la condición de Eficacia Operativa cuando hay tareas activas)
+    const postRows = statsData.allPostsList.map((p) => {
+      const primarySeries = p.totalTasks > 0 ? p.efficiencySeries : p.workloadSeries;
+      return [
+        p.areaName,
+        `${p.responsible} (${p.role})`,
+        `${p.totalTasks} gestiones (${p.completedTasks} ejec.)`,
+        `${p.efficiencyPercentage}%`,
+        primarySeries.currentCondition.badgeTitle,
+        `${primarySeries.slopePercentage >= 0 ? '+' : ''}${primarySeries.slopePercentage}%`,
+      ];
+    });
 
     const finalY = (doc as any).lastAutoTable.finalY + 7;
     doc.setFont('helvetica', 'bold');
@@ -624,13 +627,13 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
             </div>
             <div
               className="text-lg font-black mt-1 truncate"
-              style={{ color: statsData.workloadSeries.currentCondition.color }}
+              style={{ color: statsData.efficiencySeries.currentCondition.color }}
             >
-              {statsData.workloadSeries.currentCondition.name}
+              {statsData.efficiencySeries.currentCondition.name}
             </div>
             <button
               type="button"
-              onClick={() => handleOpenConditionFormula(statsData.workloadSeries.currentCondition)}
+              onClick={() => handleOpenConditionFormula(statsData.efficiencySeries.currentCondition)}
               className="text-left text-[11px] text-cyan-400 hover:text-cyan-300 font-bold mt-2 pt-2 border-t border-[#1f2738] flex items-center justify-between cursor-pointer"
             >
               <span>Ver fórmula aplicable</span>
@@ -762,19 +765,27 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
                     </div>
                   </div>
 
-                  {/* Acciones de Condición Hubbard del Puesto */}
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className="px-2.5 py-1 rounded-xl text-xs font-bold border"
-                      style={{
-                        color: post.workloadSeries.currentCondition.color,
-                        borderColor: `${post.workloadSeries.currentCondition.color}60`,
-                        backgroundColor: `${post.workloadSeries.currentCondition.color}15`,
-                      }}
-                    >
-                      {post.workloadSeries.currentCondition.badgeTitle}
-                    </span>
-                  </div>
+                  {/* Acciones de Condición Hubbard del Puesto (basada en Eficacia Operativa cuando hay producción) */}
+                  {(() => {
+                    const postCond =
+                      post.totalTasks > 0
+                        ? post.efficiencySeries.currentCondition
+                        : post.workloadSeries.currentCondition;
+                    return (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className="px-2.5 py-1 rounded-xl text-xs font-bold border"
+                          style={{
+                            color: postCond.color,
+                            borderColor: `${postCond.color}60`,
+                            backgroundColor: `${postCond.color}15`,
+                          }}
+                        >
+                          {postCond.badgeTitle}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Gráficos del Puesto (Carga y/o Eficacia) */}

@@ -347,7 +347,11 @@ export function computeMonthlyCompanyStatistics(
   });
 
   const workloadValues = workloadDataPoints.map((d) => d.value);
-  const workloadCond = determineHubbardCondition(workloadValues);
+  const workloadCond = determineHubbardCondition(workloadValues, {
+    metricKind: 'workload',
+    quota: 10,
+    isActionMetric: true,
+  });
 
   // 2. Eficacia Global del Personal Semanal (% Real de Tareas + Informes Enviados)
   const totalPeriodTasks = roundMetric(periodTasks.length + globalInfMonth.addedTotal);
@@ -373,7 +377,12 @@ export function computeMonthlyCompanyStatistics(
   });
 
   const efficiencyValues = efficiencyDataPoints.map((d) => d.value);
-  const efficiencyCond = determineHubbardCondition(efficiencyValues);
+  const efficiencyCond = determineHubbardCondition(efficiencyValues, {
+    metricKind: 'efficiency',
+    quota: 90,
+    overallValue: overallPeriodEff,
+    isActionMetric: true,
+  });
 
   // 3. Finanzas del Mes (Facturación vs Costos Totales vs Margen Neto Real según Planillas de Gerencia)
   const managerial = getManagerialMonthData(period);
@@ -401,7 +410,10 @@ export function computeMonthlyCompanyStatistics(
   });
 
   const financialValues = financialDataPoints.map((d) => d.value);
-  const financialCond = determineHubbardCondition(financialValues);
+  const financialCond = determineHubbardCondition(financialValues, {
+    metricKind: 'financial',
+    quota: Math.round(totalBilling * 0.25),
+  });
 
   // 4. Estadísticas Distribuidas por PUESTO / USUARIO (100% Dinámicas de la Aplicación)
   const postDefinitions = buildDynamicPostDefinitions(allPersonas);
@@ -452,8 +464,13 @@ export function computeMonthlyCompanyStatistics(
       };
     });
 
+    const postWeeklyQuota = Math.max(1, Math.round(meta.quotaWorkloadMonthly / 4));
     const postWorkloadVals = postWorkloadPoints.map((p) => p.value);
-    const postWorkloadCond = determineHubbardCondition(postWorkloadVals);
+    const postWorkloadCond = determineHubbardCondition(postWorkloadVals, {
+      metricKind: 'workload',
+      quota: postWeeklyQuota,
+      isActionMetric: true,
+    });
 
     // Puntos semanales para la Eficacia del Puesto
     const postEffPoints: DataPoint[] = postWorkloadPoints.map((p) => {
@@ -471,7 +488,12 @@ export function computeMonthlyCompanyStatistics(
     });
 
     const postEffVals = postEffPoints.map((p) => p.value);
-    const postEffCond = determineHubbardCondition(postEffVals);
+    const postEffCond = determineHubbardCondition(postEffVals, {
+      metricKind: 'efficiency',
+      quota: meta.quotaEfficiency,
+      overallValue: effRatePostMonth,
+      isActionMetric: true,
+    });
 
     const postItem: PostStatisticItem = {
       area: meta.area,
@@ -684,7 +706,12 @@ export function computeYearlyCompanyStatistics(
     details: `${m.fullLabel}: ${m.totalTasks} tareas registradas (${m.completedTasks} completadas)`,
   }));
   const workloadVals = workloadPoints.map((p) => p.value);
-  const workloadCond = determineHubbardCondition(workloadVals);
+  const activeWorkloadVals = workloadVals.filter((v) => v > 0);
+  const workloadCond = determineHubbardCondition(activeWorkloadVals.length >= 2 ? activeWorkloadVals : workloadVals, {
+    metricKind: 'workload',
+    quota: 20,
+    isActionMetric: true,
+  });
 
   // 2. Serie Anual de Eficacia Global
   const effPoints: DataPoint[] = monthsData.map((m) => ({
@@ -695,7 +722,16 @@ export function computeYearlyCompanyStatistics(
     details: `${m.fullLabel}: ${m.efficiency}% de eficacia operativa corporativa`,
   }));
   const effVals = effPoints.map((p) => p.value);
-  const effCond = determineHubbardCondition(effVals);
+  const activeEffVals = monthsData.filter((m) => m.totalTasks > 0).map((m) => m.efficiency);
+  const avgActiveEff = activeEffVals.length > 0
+    ? Math.round(activeEffVals.reduce((a, b) => a + b, 0) / activeEffVals.length)
+    : Math.round(effVals.reduce((a, b) => a + b, 0) / effVals.length);
+  const effCond = determineHubbardCondition(activeEffVals.length >= 2 ? activeEffVals : effVals, {
+    metricKind: 'efficiency',
+    quota: 90,
+    overallValue: avgActiveEff,
+    isActionMetric: true,
+  });
 
   // 3. Serie Anual Financiera
   const finPoints: DataPoint[] = monthsData.map((m) => ({
@@ -708,7 +744,10 @@ export function computeYearlyCompanyStatistics(
     details: `${m.fullLabel}: Facturado $ ${m.billing.toLocaleString('es-AR')} · Gastos $ ${m.expenses.toLocaleString('es-AR')} · Margen $ ${m.margin.toLocaleString('es-AR')}`,
   }));
   const finVals = finPoints.map((p) => p.value);
-  const finCond = determineHubbardCondition(finVals);
+  const finCond = determineHubbardCondition(finVals, {
+    metricKind: 'financial',
+    quota: 5000000,
+  });
 
   const totalYearTasks = workloadVals.reduce((a, b) => a + b, 0);
   const avgYearEff = Math.round(effVals.reduce((a, b) => a + b, 0) / effVals.length);
@@ -745,7 +784,15 @@ export function computeYearlyCompanyStatistics(
     });
 
     const postWorkloadVals = postYearWorkloadPoints.map((p) => p.value);
-    const postWorkloadCond = determineHubbardCondition(postWorkloadVals);
+    const activePostWorkloadVals = postWorkloadVals.filter((v) => v > 0);
+    const postWorkloadCond = determineHubbardCondition(
+      activePostWorkloadVals.length >= 2 ? activePostWorkloadVals : postWorkloadVals,
+      {
+        metricKind: 'workload',
+        quota: meta.quotaWorkloadMonthly,
+        isActionMetric: true,
+      }
+    );
 
     const postYearEffPoints: DataPoint[] = postYearWorkloadPoints.map((p) => {
       const t = p.value;
@@ -762,7 +809,21 @@ export function computeYearlyCompanyStatistics(
     });
 
     const postEffVals = postYearEffPoints.map((p) => p.value);
-    const postEffCond = determineHubbardCondition(postEffVals);
+    const activePostEffVals = postYearWorkloadPoints
+      .filter((p) => p.value > 0)
+      .map((p) => Math.round(((p.secondaryValue || 0) / p.value) * 100));
+    const avgActivePostEff = activePostEffVals.length > 0
+      ? Math.round(activePostEffVals.reduce((a, b) => a + b, 0) / activePostEffVals.length)
+      : Math.round(postEffVals.reduce((a, b) => a + b, 0) / postEffVals.length);
+    const postEffCond = determineHubbardCondition(
+      activePostEffVals.length >= 2 ? activePostEffVals : postEffVals,
+      {
+        metricKind: 'efficiency',
+        quota: meta.quotaEfficiency,
+        overallValue: avgActivePostEff,
+        isActionMetric: true,
+      }
+    );
 
     const totalYearPostTasks = postWorkloadVals.reduce((a, b) => a + b, 0);
     const completedYearPostTasks = postYearWorkloadPoints.reduce((a, b) => a + (b.secondaryValue || 0), 0);
