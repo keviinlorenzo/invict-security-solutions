@@ -328,6 +328,9 @@ export function saveAdminInformativeSheets(
       // ignore diff error
     }
     localStorage.setItem(STORAGE_KEY_ADMIN_SHEETS, JSON.stringify(data));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('invict_admin_sheets_mutation'));
+    }
     broadcastCloudChange(
       'SHEET_MUTATION',
       summary,

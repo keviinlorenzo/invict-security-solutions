@@ -100,6 +100,7 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
       setSheetsVersion((v) => v + 1);
     };
     window.addEventListener('invict_managerial_sheets_mutation', handleSheetsUpdate);
+    window.addEventListener('invict_admin_sheets_mutation', handleSheetsUpdate);
     window.addEventListener('storage', handleSheetsUpdate);
     const unsub = subscribeToCloudSync((payload) => {
       if (payload.type === 'SHEET_MUTATION' || payload.type === 'FULL_STATE_SYNC' || payload.stateSnapshot) {
@@ -108,6 +109,7 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
     });
     return () => {
       window.removeEventListener('invict_managerial_sheets_mutation', handleSheetsUpdate);
+      window.removeEventListener('invict_admin_sheets_mutation', handleSheetsUpdate);
       window.removeEventListener('storage', handleSheetsUpdate);
       unsub();
     };

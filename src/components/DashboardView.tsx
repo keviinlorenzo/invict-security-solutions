@@ -1,5 +1,14 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Task, Expense, AreaType } from '../types';
+import {
+  ADMIN_SHEETS_MUTATION_EVENT,
+  getInformesForPeriod,
+  computeAreaInformesImpact,
+  computeGlobalInformesImpact,
+  formatMetricNumber,
+  roundMetric,
+} from '../utils/informesMetricsService';
+import { subscribeToCloudSync } from '../utils/cloudSyncService';
 import {
   CheckCircle2,
   AlertOctagon,
@@ -59,6 +68,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isReadOnly = false,
   isSubGerencia = false,
 }) => {
+  const [informesVersion, setInformesVersion] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setInformesVersion((v) => v + 1);
+    window.addEventListener(ADMIN_SHEETS_MUTATION_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    const unsub = subscribeToCloudSync((payload) => {
+      if (payload.type === 'SHEET_MUTATION' || payload.type === 'FULL_STATE_SYNC' || payload.stateSnapshot) {
+        refresh();
+      }
+    });
+    return () => {
+      window.removeEventListener(ADMIN_SHEETS_MUTATION_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+      unsub();
+    };
+  }, []);
+
+  const periodInformes = useMemo(
+    () => getInformesForPeriod(currentPeriod),
+    [currentPeriod, informesVersion]
+  );
+
   // Filter tasks by current period first
   const periodTasks = tasks.filter(t => isTaskInPeriod(t, currentPeriod));
   const fixedTasksInPeriod = periodTasks.filter(t => (t.nature || 'Fija Mensual') === 'Fija Mensual');
@@ -68,9 +100,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     ? periodTasks
     : periodTasks.filter(t => t.area === selectedArea);
 
-  // Compute general metrics
-  const totalTasks = filteredTasks.length;
-  const completedTasks = filteredTasks.filter(t => t.status === 'Completada').length;
+  // Informes Enviados impact (Planillas Informativas -> Auxiliar Adm. & Operaciones)
+  const activeInformesImpact = useMemo(() => {
+    if (selectedArea === 'TODOS') return computeGlobalInformesImpact(periodInformes);
+    return computeAreaInformesImpact(selectedArea, periodInformes);
+  }, [selectedArea, periodInformes]);
+
+  // Compute general metrics (Tareas Matriz + Informes Enviados ponderados)
+  const totalTasks = roundMetric(filteredTasks.length + activeInformesImpact.addedTotal);
+  const completedTasks = roundMetric(
+    filteredTasks.filter(t => t.status === 'Completada').length + activeInformesImpact.addedCompleted
+  );
   const inProgressTasks = filteredTasks.filter(t => t.status === 'En curso').length;
   const notStartedTasks = filteredTasks.filter(t => t.status === 'No iniciada').length;
   const complianceRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
@@ -96,8 +136,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Distinguish Operaciones vs Supervisión metrics (Requirement: "no quiero que se junten las métricas del sector operativo con la de los supervisores de la empresa")
   const operacionesTasks = periodTasks.filter(t => t.area === 'OPERACIONES');
-  const operacionesCompleted = operacionesTasks.filter(t => t.status === 'Completada').length;
-  const operacionesRate = operacionesTasks.length > 0 ? Math.round((operacionesCompleted / operacionesTasks.length) * 100) : 0;
+  const opsInformesImpact = computeAreaInformesImpact('OPERACIONES', periodInformes);
+  const operacionesTotal = roundMetric(operacionesTasks.length + opsInformesImpact.addedTotal);
+  const operacionesCompleted = roundMetric(
+    operacionesTasks.filter(t => t.status === 'Completada').length + opsInformesImpact.addedCompleted
+  );
+  const operacionesRate = operacionesTotal > 0 ? Math.round((operacionesCompleted / operacionesTotal) * 100) : 0;
 
   const supervisionTasks = periodTasks.filter(t => t.area === 'SUPERVISIÓN');
   const supervisionCompleted = supervisionTasks.filter(t => t.status === 'Completada').length;
@@ -219,7 +263,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {complianceRate}%
             </span>
             <span className="text-xs text-slate-400">
-              ({completedTasks}/{totalTasks} tareas)
+              ({formatMetricNumber(completedTasks)}/{formatMetricNumber(totalTasks)} gestiones)
             </span>
           </div>
           <div className="w-full bg-[#1b2232] h-2 rounded-full mt-3 overflow-hidden">
@@ -232,6 +276,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>En curso: {inProgressTasks}</span>
             <span>No iniciadas: {notStartedTasks}</span>
           </div>
+          {activeInformesImpact.count > 0 && (
+            <div className="mt-1.5 text-[10px] text-cyan-300/90 font-mono truncate">
+              Incluye {activeInformesImpact.count} inf. enviado(s) ({activeInformesImpact.closedCount} cerrado(s))
+            </div>
+          )}
         </div>
 
         {/* KPI 2: Tareas en Riesgo */}
@@ -442,7 +491,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Operaciones (Guardias & Objetivos)
                 </span>
                 <span className="text-blue-300 font-mono text-[11px] font-bold">
-                  {operacionesRate}% ({operacionesCompleted}/{operacionesTasks.length})
+                  {operacionesRate}% ({formatMetricNumber(operacionesCompleted)}/{formatMetricNumber(operacionesTotal)})
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">

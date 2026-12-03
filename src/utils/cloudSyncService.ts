@@ -613,6 +613,9 @@ export function applyStateSnapshotToLocalStorage(snapshot: Record<string, any>):
       }
     }
   }
+  if (snapshot.invict_admin_informative_sheets && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('invict_admin_sheets_mutation'));
+  }
 }
 
 // --- SUPABASE POSTGRES + REALTIME WEBSOCKET MULTI-DEVICE ENGINE ---
@@ -831,7 +834,7 @@ function initRemoteSync() {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.map((k) => (k !== 'invict-cache-v22' ? window.caches.delete(k) : Promise.resolve(false)))
+          keys.map((k) => (k !== 'invict-cache-v23' ? window.caches.delete(k) : Promise.resolve(false)))
         )
       )
       .then(startInitialFetch)

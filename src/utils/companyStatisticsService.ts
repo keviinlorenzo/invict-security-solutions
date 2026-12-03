@@ -2,6 +2,15 @@ import { Task, Expense, AreaType, UserPersona } from '../types';
 import { getManagerialMonthData, calculateManagerialMetrics } from '../data/managerialSheetsData';
 import { determineHubbardCondition, HubbardConditionFormula } from '../data/hubbardConditionsData';
 import { isTaskInPeriod } from './dateUtils';
+import {
+  loadInformesClientes,
+  getInformesForPeriod,
+  getInformeDayOfMonth,
+  computeAreaInformesImpact,
+  computeGlobalInformesImpact,
+  formatMetricNumber,
+  roundMetric,
+} from './informesMetricsService';
 
 export interface DataPoint {
   label: string;
@@ -296,8 +305,10 @@ export function computeMonthlyCompanyStatistics(
   const monthIdx = parseInt(monthStr, 10) - 1;
   const monthName = MONTH_NAMES_FULL[monthIdx] || period;
 
-  // Filtrar tareas que pertenecen al período objetivo
+  // Filtrar tareas e Informes Enviados (Planillas Informativas) del período objetivo
   const periodTasks = allTasks.filter((t) => isTaskInTargetPeriod(t, period));
+  const periodInformes = getInformesForPeriod(period);
+  const globalInfMonth = computeGlobalInformesImpact(periodInformes);
 
   // Semanas estándar del mes
   const weeks = [
@@ -307,16 +318,22 @@ export function computeMonthlyCompanyStatistics(
     { label: 'Semana 4 (22 al fin de mes)', shortLabel: 'Sem 4', startDay: 22, endDay: 31 },
   ];
 
-  // 1. Carga Laboral Global Semanal (Total tareas reales)
-  const workloadDataPoints: DataPoint[] = weeks.map((w, idx) => {
+  // 1. Carga Laboral Global Semanal (Tareas reales + Informes Enviados ponderados)
+  const workloadDataPoints: DataPoint[] = weeks.map((w) => {
     const weekTasks = periodTasks.filter((t) => {
       const day = getTaskDay(t);
       return day >= w.startDay && day <= w.endDay;
     });
+    const weekInformes = periodInformes.filter((inf) => {
+      const day = getInformeDayOfMonth(inf);
+      return day >= w.startDay && day <= w.endDay;
+    });
+    const weekInfImpact = computeGlobalInformesImpact(weekInformes);
 
-    const total = weekTasks.length;
-    const completed = weekTasks.filter((t) => t.status === 'Completada').length;
-    const pending = Math.max(0, total - completed);
+    const total = roundMetric(weekTasks.length + weekInfImpact.addedTotal);
+    const completed = roundMetric(weekTasks.filter((t) => t.status === 'Completada').length + weekInfImpact.addedCompleted);
+    const pending = roundMetric(Math.max(0, total - completed));
+    const infSuffix = weekInformes.length > 0 ? ` · Incluye ${weekInformes.length} inf. enviado(s)` : '';
 
     return {
       label: w.label,
@@ -325,16 +342,18 @@ export function computeMonthlyCompanyStatistics(
       secondaryValue: completed,
       tertiaryValue: pending,
       target: 10,
-      details: `${total} tareas programadas (${completed} ejecutadas, ${pending} en curso)`,
+      details: `${formatMetricNumber(total)} gestiones (${formatMetricNumber(completed)} ejecutadas, ${formatMetricNumber(pending)} pendientes)${infSuffix}`,
     };
   });
 
   const workloadValues = workloadDataPoints.map((d) => d.value);
   const workloadCond = determineHubbardCondition(workloadValues);
 
-  // 2. Eficacia Global del Personal Semanal (% Real de Tareas Completadas)
-  const totalPeriodTasks = periodTasks.length;
-  const totalPeriodCompleted = periodTasks.filter(t => t.status === 'Completada').length;
+  // 2. Eficacia Global del Personal Semanal (% Real de Tareas + Informes Enviados)
+  const totalPeriodTasks = roundMetric(periodTasks.length + globalInfMonth.addedTotal);
+  const totalPeriodCompleted = roundMetric(
+    periodTasks.filter(t => t.status === 'Completada').length + globalInfMonth.addedCompleted
+  );
   const overallPeriodEff = totalPeriodTasks > 0
     ? Math.round((totalPeriodCompleted / totalPeriodTasks) * 100)
     : 85;
@@ -390,12 +409,15 @@ export function computeMonthlyCompanyStatistics(
   const allPostsList: PostStatisticItem[] = [];
 
   postDefinitions.forEach((meta) => {
-    // Tareas reales asignadas al puesto en este mes
+    // Tareas reales + impacto de Informes Enviados (AUX_ADM: emisión 50%; OPERACIONES: emisión 50% + cierre 50%)
     const postMonthTasks = periodTasks.filter((t) => isTaskAssignedToPost(t, meta));
+    const postInfMonth = computeAreaInformesImpact(meta.area, periodInformes);
 
-    const totalPostMonth = postMonthTasks.length;
-    const completedPostMonth = postMonthTasks.filter((t) => t.status === 'Completada').length;
-    const pendingPostMonth = Math.max(0, totalPostMonth - completedPostMonth);
+    const totalPostMonth = roundMetric(postMonthTasks.length + postInfMonth.addedTotal);
+    const completedPostMonth = roundMetric(
+      postMonthTasks.filter((t) => t.status === 'Completada').length + postInfMonth.addedCompleted
+    );
+    const pendingPostMonth = roundMetric(Math.max(0, totalPostMonth - completedPostMonth));
     const effRatePostMonth = totalPostMonth > 0
       ? Math.round((completedPostMonth / totalPostMonth) * 100)
       : 90;
@@ -406,10 +428,18 @@ export function computeMonthlyCompanyStatistics(
         const day = getTaskDay(t);
         return day >= w.startDay && day <= w.endDay;
       });
+      const weekPInformes = periodInformes.filter((inf) => {
+        const day = getInformeDayOfMonth(inf);
+        return day >= w.startDay && day <= w.endDay;
+      });
+      const weekPInfImpact = computeAreaInformesImpact(meta.area, weekPInformes);
 
-      const count = weekPTasks.length;
-      const comp = weekPTasks.filter((t) => t.status === 'Completada').length;
-      const pend = Math.max(0, count - comp);
+      const count = roundMetric(weekPTasks.length + weekPInfImpact.addedTotal);
+      const comp = roundMetric(
+        weekPTasks.filter((t) => t.status === 'Completada').length + weekPInfImpact.addedCompleted
+      );
+      const pend = roundMetric(Math.max(0, count - comp));
+      const infNote = weekPInfImpact.count > 0 ? ` · +${weekPInfImpact.count} inf.` : '';
 
       return {
         label: w.label,
@@ -418,7 +448,7 @@ export function computeMonthlyCompanyStatistics(
         secondaryValue: comp,
         tertiaryValue: pend,
         target: Math.max(1, Math.round(meta.quotaWorkloadMonthly / 4)),
-        details: `${meta.name}: ${count} tareas (${comp} completadas, ${pend} pendientes)`,
+        details: `${meta.name}: ${formatMetricNumber(count)} gestiones (${formatMetricNumber(comp)} completadas, ${formatMetricNumber(pend)} pendientes)${infNote}`,
       };
     });
 
@@ -468,7 +498,7 @@ export function computeMonthlyCompanyStatistics(
         currentCondition: postWorkloadCond.condition,
         slopePercentage: postWorkloadCond.slopePercentage,
         currentValue: totalPostMonth,
-        summary: `${totalPostMonth} tareas registradas (${completedPostMonth} completadas, ${pendingPostMonth} en curso) para ${meta.responsible} en ${monthName}.`,
+        summary: `${formatMetricNumber(totalPostMonth)} gestiones registradas (${formatMetricNumber(completedPostMonth)} completadas, ${formatMetricNumber(pendingPostMonth)} pendientes) para ${meta.responsible} en ${monthName}${postInfMonth.count > 0 ? `. ${postInfMonth.breakdownLabel}` : ''}.`,
         periodLabel: `${monthName} ${yearStr}`,
         postBadge: {
           area: meta.area,
@@ -525,8 +555,8 @@ export function computeMonthlyCompanyStatistics(
       dataPoints: workloadDataPoints,
       currentCondition: workloadCond.condition,
       slopePercentage: workloadCond.slopePercentage,
-      currentValue: periodTasks.length,
-      summary: `Volumen corporativo total de ${periodTasks.length} tareas en ${monthName}.`,
+      currentValue: totalPeriodTasks,
+      summary: `Volumen corporativo total de ${formatMetricNumber(totalPeriodTasks)} gestiones en ${monthName}${periodInformes.length > 0 ? ` (incluye ${periodInformes.length} informes enviados)` : ''}.`,
       periodLabel: `${monthName} ${yearStr}`,
       postBadge: {
         area: 'TODOS',
@@ -602,15 +632,21 @@ export function computeYearlyCompanyStatistics(
   allExpenses: Expense[],
   allPersonas?: UserPersona[]
 ): CompanyStatisticsData {
-  // Construir 12 meses con tareas reales
+  // Construir 12 meses con tareas reales + Informes Enviados
+  const allInformesList = loadInformesClientes();
   const monthsData = MONTH_NAMES_SHORT.map((shortName, idx) => {
     const monthNum = String(idx + 1).padStart(2, '0');
     const periodKey = `${year}-${monthNum}`;
 
     const monthTasks = allTasks.filter((t) => isTaskInTargetPeriod(t, periodKey));
-    const totalTasks = monthTasks.length;
-    const completedTasks = monthTasks.filter((t) => t.status === 'Completada').length;
-    const pendingTasks = Math.max(0, totalTasks - completedTasks);
+    const monthInformes = getInformesForPeriod(periodKey, allInformesList);
+    const monthInfGlobal = computeGlobalInformesImpact(monthInformes);
+
+    const totalTasks = roundMetric(monthTasks.length + monthInfGlobal.addedTotal);
+    const completedTasks = roundMetric(
+      monthTasks.filter((t) => t.status === 'Completada').length + monthInfGlobal.addedCompleted
+    );
+    const pendingTasks = roundMetric(Math.max(0, totalTasks - completedTasks));
     const eff = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 88;
 
     const monthManagerial = getManagerialMonthData(periodKey);
@@ -688,9 +724,14 @@ export function computeYearlyCompanyStatistics(
 
     const postYearWorkloadPoints: DataPoint[] = monthsData.map((m) => {
       const mTasks = postYearTasks.filter((t) => isTaskInTargetPeriod(t, m.periodKey));
-      const count = mTasks.length;
-      const comp = mTasks.filter((t) => t.status === 'Completada').length;
-      const pend = Math.max(0, count - comp);
+      const mInformes = getInformesForPeriod(m.periodKey, allInformesList);
+      const mInfImpact = computeAreaInformesImpact(meta.area, mInformes);
+      const count = roundMetric(mTasks.length + mInfImpact.addedTotal);
+      const comp = roundMetric(
+        mTasks.filter((t) => t.status === 'Completada').length + mInfImpact.addedCompleted
+      );
+      const pend = roundMetric(Math.max(0, count - comp));
+      const infNote = mInfImpact.count > 0 ? ` · +${mInfImpact.count} inf.` : '';
 
       return {
         label: m.fullLabel,
@@ -699,7 +740,7 @@ export function computeYearlyCompanyStatistics(
         secondaryValue: comp,
         tertiaryValue: pend,
         target: meta.quotaWorkloadMonthly,
-        details: `${meta.name}: ${count} tareas (${comp} completadas, ${pend} pendientes)`,
+        details: `${meta.name}: ${formatMetricNumber(count)} gestiones (${formatMetricNumber(comp)} completadas, ${formatMetricNumber(pend)} pendientes)${infNote}`,
       };
     });
 

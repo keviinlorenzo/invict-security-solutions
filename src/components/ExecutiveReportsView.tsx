@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Task, Expense, UserPersona, AreaType, ExecutiveReportData, ShiftType } from '../types';
 import {
   calculateDaysRemaining,
@@ -8,6 +8,15 @@ import {
   isTaskInPeriod,
   doesSupervisionTaskMatchSupervisor
 } from '../utils/dateUtils';
+import {
+  ADMIN_SHEETS_MUTATION_EVENT,
+  getInformesForPeriod,
+  computeAreaInformesImpact,
+  computeGlobalInformesImpact,
+  formatMetricNumber,
+  roundMetric,
+} from '../utils/informesMetricsService';
+import { subscribeToCloudSync } from '../utils/cloudSyncService';
 import { exportExecutiveReportToPDF, exportTasksToPDF } from '../utils/pdfExportUtils';
 import { exportExecutiveReportToCSV, exportTasksToCSV } from '../utils/exportUtils';
 import {
@@ -75,6 +84,32 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
   const [workloadFilter, setWorkloadFilter] = useState<'ALL' | 'BOTTLENECK' | 'HIGH_LOAD'>('ALL');
   const [workloadSort, setWorkloadSort] = useState<'LOAD_DESC' | 'BOTTLENECK_FIRST' | 'RATE_ASC' | 'NAME'>('LOAD_DESC');
   const [reportFeedback, setReportFeedback] = useState<string | null>(null);
+  const [informesVersion, setInformesVersion] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setInformesVersion((v) => v + 1);
+    window.addEventListener(ADMIN_SHEETS_MUTATION_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    const unsub = subscribeToCloudSync((payload) => {
+      if (payload.type === 'SHEET_MUTATION' || payload.type === 'FULL_STATE_SYNC' || payload.stateSnapshot) {
+        refresh();
+      }
+    });
+    return () => {
+      window.removeEventListener(ADMIN_SHEETS_MUTATION_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+      unsub();
+    };
+  }, []);
+
+  const periodInformes = useMemo(
+    () => getInformesForPeriod(currentPeriod),
+    [currentPeriod, informesVersion]
+  );
+  const globalInformesImpact = useMemo(
+    () => computeGlobalInformesImpact(periodInformes),
+    [periodInformes]
+  );
 
   const isGerencia = Boolean(
     currentUser && (currentUser.department === 'GERENCIA' || currentUser.profileType === 'GERENTE')
@@ -91,11 +126,14 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
   const periodExpenses = allowedExpenses.filter(e => e.date.startsWith(currentPeriod));
   const effectiveExpenses = periodExpenses.length > 0 ? periodExpenses : allowedExpenses;
 
-  // Compute metrics
+  // Compute metrics (combining Matriz tasks + Informes Enviados impact for AUX_ADM & OPERACIONES)
   const totalTasks = periodTasks.length;
   const completedTasks = periodTasks.filter(t => t.status === 'Completada').length;
   const inProgressTasks = periodTasks.filter(t => t.status === 'En curso').length;
   const notStartedTasks = periodTasks.filter(t => t.status === 'No iniciada').length;
+
+  const totalCombinedGestiones = roundMetric(totalTasks + globalInformesImpact.addedTotal);
+  const completedCombinedGestiones = roundMetric(completedTasks + globalInformesImpact.addedCompleted);
 
   let overdueTasks = 0;
   let urgentTasks = 0;
@@ -107,7 +145,9 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
     }
   });
 
-  const complianceRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+  const complianceRate = totalCombinedGestiones > 0
+    ? Math.round((completedCombinedGestiones / totalCombinedGestiones) * 100)
+    : 0;
   const totalExpenseAmount = effectiveExpenses.reduce((sum, e) => sum + e.amount, 0);
   const budgetUtilization = Math.round((totalExpenseAmount / 3200000) * 100);
 
@@ -144,19 +184,21 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
     : ['OPERACIONES', 'SUPERVISIÓN', 'RRHH', 'ADM', 'AUX_ADM', 'SELECCION', 'SUB_GERENCIA'];
   const areaBreakdown = areas.map(areaKey => {
     const aTasks = periodTasks.filter(t => t.area === areaKey);
-    const total = aTasks.length;
-    const completed = aTasks.filter(t => t.status === 'Completada').length;
+    const taskTotal = aTasks.length;
+    const taskCompleted = aTasks.filter(t => t.status === 'Completada').length;
     const inProgress = aTasks.filter(t => t.status === 'En curso').length;
     const notStarted = aTasks.filter(t => t.status !== 'Completada' && t.status !== 'En curso').length;
     let overdue = 0;
-    let pending = 0;
     aTasks.forEach(t => {
       if (t.status !== 'Completada') {
-        pending++;
         const { status } = calculateDaysRemaining(t.dueDate, t.completedDate);
         if (status === 'vencida') overdue++;
       }
     });
+    const infImpact = computeAreaInformesImpact(areaKey, periodInformes);
+    const total = roundMetric(taskTotal + infImpact.addedTotal);
+    const completed = roundMetric(taskCompleted + infImpact.addedCompleted);
+    const pending = roundMetric(Math.max(0, total - completed));
     const rate = total > 0 ? Math.round((completed / total) * 100) : 0;
     return {
       area: areaKey,
@@ -245,8 +287,8 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
       }
       return true;
     });
-    const total = assignedTasks.length;
-    const completed = assignedTasks.filter(t => t.status === 'Completada').length;
+    const taskTotal = assignedTasks.length;
+    const taskCompleted = assignedTasks.filter(t => t.status === 'Completada').length;
     const inProgress = assignedTasks.filter(t => t.status === 'En curso').length;
     const notStarted = assignedTasks.filter(t => t.status !== 'Completada' && t.status !== 'En curso').length;
     let overdue = 0;
@@ -256,6 +298,11 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
         if (status === 'vencida') overdue++;
       }
     });
+
+    const informesImpact = computeAreaInformesImpact(persona.department, periodInformes);
+    const total = roundMetric(taskTotal + informesImpact.addedTotal);
+    const completed = roundMetric(taskCompleted + informesImpact.addedCompleted);
+    const pending = roundMetric(Math.max(0, total - completed));
     const rate = total > 0 ? Math.round((completed / total) * 100) : 0;
     const isBottleneck = total >= 2 && (rate < 60 || overdue > 0 || total >= 5);
     
@@ -270,15 +317,19 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
       bottleneckDiagnostic = `Demora activa: ${overdue} tarea(s) vencida(s)`;
     } else if (total >= 5 && rate < 60) {
       bottleneckSeverity = 'WARNING';
-      bottleneckDiagnostic = `Sobrecarga de volumen (${total} tareas) con baja resolución (${rate}%)`;
+      bottleneckDiagnostic = `Sobrecarga de volumen (${formatMetricNumber(total)} gestiones) con baja resolución (${rate}%)`;
     } else if (rate >= 75) {
       bottleneckDiagnostic = 'Óptimo: alta tasa de resolución dentro de plazo';
     }
 
     return {
       persona,
+      taskTotal,
+      taskCompleted,
+      informesImpact,
       total,
       completed,
+      pending,
       inProgress,
       notStarted,
       overdue,
@@ -315,8 +366,8 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
     periodName: formatPeriodName(currentPeriod),
     generatedDate: new Date().toLocaleDateString('es-AR'),
     generatedBy: `${currentUser.name} (${currentUser.role})`,
-    totalTasks,
-    completedTasks,
+    totalTasks: totalCombinedGestiones,
+    completedTasks: completedCombinedGestiones,
     inProgressTasks,
     overdueTasks,
     urgentTasks,
@@ -424,7 +475,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
               {complianceRate}%
             </span>
             <span className="text-xs text-slate-400">
-              ({completedTasks}/{totalTasks} resueltas)
+              ({formatMetricNumber(completedCombinedGestiones)}/{formatMetricNumber(totalCombinedGestiones)} gestiones)
             </span>
           </div>
           <div className="w-full bg-[#1b2232] h-2 rounded-full mt-3 overflow-hidden">
@@ -437,6 +488,11 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
             <span>En curso: {inProgressTasks}</span>
             <span>Sin iniciar: {notStartedTasks}</span>
           </div>
+          {periodInformes.length > 0 && (
+            <div className="mt-1.5 text-[10px] text-cyan-300/90 font-mono truncate">
+              Incluye {periodInformes.length} inf. enviado(s) ({globalInformesImpact.closedCount} cerrado(s))
+            </div>
+          )}
         </div>
 
         {/* KPI 2 */}
@@ -607,7 +663,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
 
           {topLoadedCollaborator && (
             <div className="text-[11px] font-mono text-slate-400">
-              Mayor Carga: <strong className="text-white">{topLoadedCollaborator.persona.name}</strong> ({topLoadedCollaborator.total} tareas)
+              Mayor Carga: <strong className="text-white">{topLoadedCollaborator.persona.name}</strong> ({formatMetricNumber(topLoadedCollaborator.total)} gestiones)
             </div>
           )}
         </div>
@@ -681,8 +737,8 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                 <div className="space-y-2 mt-2 pt-2 border-t border-white/5">
                   {/* Bar 1: Total Tasks */}
                   <div className="flex items-center gap-3">
-                    <span className="w-24 text-[11px] font-bold text-slate-400 shrink-0 text-right">
-                      Totales ({item.total}):
+                    <span className="w-28 text-[11px] font-bold text-slate-400 shrink-0 text-right">
+                      Totales ({formatMetricNumber(item.total)}):
                     </span>
                     <div className="flex-1 bg-[#0b0e14] h-5 rounded-lg p-0.5 overflow-hidden flex items-center">
                       <div
@@ -690,7 +746,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                         style={{ width: `${totalWidthPct}%` }}
                       >
                         <span className="text-[10px] font-mono font-bold text-white drop-shadow">
-                          {item.total}
+                          {formatMetricNumber(item.total)}
                         </span>
                       </div>
                     </div>
@@ -698,8 +754,8 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
 
                   {/* Bar 2: Completed Tasks */}
                   <div className="flex items-center gap-3">
-                    <span className="w-24 text-[11px] font-bold text-emerald-400 shrink-0 text-right">
-                      Completadas ({item.completed}):
+                    <span className="w-28 text-[11px] font-bold text-emerald-400 shrink-0 text-right">
+                      Completadas ({formatMetricNumber(item.completed)}):
                     </span>
                     <div className="flex-1 bg-[#0b0e14] h-5 rounded-lg p-0.5 overflow-hidden flex items-center">
                       {item.completed > 0 ? (
@@ -708,7 +764,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                           style={{ width: `${completedWidthPct}%` }}
                         >
                           <span className="text-[10px] font-mono font-bold text-white drop-shadow">
-                            {item.completed}
+                            {formatMetricNumber(item.completed)}
                           </span>
                         </div>
                       ) : (
@@ -717,6 +773,21 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* Desglose de Informes Enviados (Planillas Informativas -> Auxiliar Adm. & Operaciones) */}
+                {item.informesImpact.count > 0 && (
+                  <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-cyan-950/35 border border-cyan-800/45 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-cyan-200">
+                      <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span>
+                        <strong>Planillas Informativas:</strong> {item.informesImpact.breakdownLabel}
+                      </span>
+                    </div>
+                    <span className="font-mono text-[10px] text-slate-300">
+                      Matriz: {item.taskCompleted}/{item.taskTotal} tareas · Informes: +{formatMetricNumber(item.informesImpact.addedCompleted)}/{formatMetricNumber(item.informesImpact.addedTotal)}
+                    </span>
+                  </div>
+                )}
 
                 {/* Diagnostic Footer */}
                 <div className="mt-2.5 pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-400">
@@ -727,7 +798,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                     </span>
                   </div>
                   <span className="font-mono text-slate-400">
-                    En curso: {item.inProgress} · Sin iniciar: {item.notStarted} · Pendientes: {item.total - item.completed}
+                    En curso: {item.inProgress} · Sin iniciar: {item.notStarted} · Pendientes: {formatMetricNumber(item.pending)}
                   </span>
                 </div>
               </div>
@@ -808,16 +879,26 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                     <span className="text-[10px] font-mono text-slate-400">({row.persona.department})</span>
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-center font-mono font-bold text-white">
-                    {row.total}
+                    <div>{formatMetricNumber(row.total)}</div>
+                    {row.informesImpact.count > 0 && (
+                      <div className="text-[9px] text-cyan-400 font-normal">
+                        {row.taskTotal} tareas + {row.informesImpact.count} inf.
+                      </div>
+                    )}
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-center font-mono font-bold text-emerald-400">
-                    {row.completed}
+                    <div>{formatMetricNumber(row.completed)}</div>
+                    {row.informesImpact.count > 0 && (
+                      <div className="text-[9px] text-emerald-300/80 font-normal">
+                        {row.taskCompleted}t + {formatMetricNumber(row.informesImpact.addedCompleted)}i
+                      </div>
+                    )}
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-center font-mono text-blue-400">
                     {row.inProgress}
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-center font-mono text-amber-400 font-semibold">
-                    {row.total - row.completed}
+                    {formatMetricNumber(row.pending)}
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-center font-mono">
                     <span className={row.overdue > 0 ? 'text-red-400 font-bold' : 'text-slate-500'}>
