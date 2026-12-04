@@ -59,6 +59,7 @@ import {
 import {
   DEFAULT_PERIOD,
   getCurrentPeriodString,
+  isValidPeriodString,
   formatPeriodName,
   formatCurrentFullDate,
   getTodayDateString,
@@ -129,7 +130,7 @@ export default function App() {
     const deletedSet = new Set(getDeletedTaskIds());
     // Normalizar responsables y asignar monthPeriod únicamente si no fue definido explícitamente
     const normalized = base
-      .filter((t) => t && t.id && !deletedSet.has(t.id))
+      .filter((t) => t && t.id && !deletedSet.has(t.id) && (!t.monthPeriod || isValidPeriodString(t.monthPeriod)))
       .map((t) => {
         let updated = { ...t };
         if (updated.assignee === 'Yamila') updated.assignee = 'Yamila González';
@@ -661,10 +662,10 @@ export default function App() {
   };
 
   // Renovación automática mes a mes de tareas Fijas Mensuales y Fijas Semanales activas
-  // Solo se ejecuta una vez sincronizada la nube y una única vez por período (>= mes actual), con IDs determinísticos
+  // Solo se ejecuta una vez sincronizada la nube y únicamente al llegar al mes real en curso (YYYY-MM válido)
   useEffect(() => {
     if (!hasInitialCloudSync) return;
-    if (!currentPeriod || currentPeriod < getCurrentPeriodString()) return;
+    if (!isValidPeriodString(currentPeriod) || currentPeriod !== getCurrentPeriodString()) return;
     if (isPeriodRenewed(currentPeriod) || attemptedAutoRenewRef.current.has(currentPeriod)) return;
 
     attemptedAutoRenewRef.current.add(currentPeriod);
@@ -691,6 +692,7 @@ export default function App() {
   }, [hasInitialCloudSync, currentPeriod]);
 
   const handlePeriodChange = (newPeriod: string) => {
+    if (!isValidPeriodString(newPeriod)) return;
     setCurrentPeriod(newPeriod);
   };
 

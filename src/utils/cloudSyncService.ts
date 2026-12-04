@@ -209,9 +209,12 @@ export function mergeTaskLists(
     ...(Array.isArray(extraDeletedIds) ? extraDeletedIds : []),
   ]);
 
+  const isCorruptedPeriodTask = (t: any): boolean =>
+    Boolean(t && typeof t.monthPeriod === 'string' && t.monthPeriod.length > 0 && !/^\d{4}-(0[1-9]|1[0-2])$/.test(t.monthPeriod));
+
   const remoteMap = new Map<string, any>();
   for (const rt of safeRemote) {
-    if (rt && typeof rt.id === 'string' && !deletedSet.has(rt.id)) {
+    if (rt && typeof rt.id === 'string' && !deletedSet.has(rt.id) && !isCorruptedPeriodTask(rt)) {
       remoteMap.set(rt.id, rt);
     }
   }
@@ -219,7 +222,7 @@ export function mergeTaskLists(
   const now = Date.now();
   const localOnlyTasks: any[] = [];
   for (const lt of safeLocal) {
-    if (!lt || typeof lt.id !== 'string' || deletedSet.has(lt.id)) continue;
+    if (!lt || typeof lt.id !== 'string' || deletedSet.has(lt.id) || isCorruptedPeriodTask(lt)) continue;
     const rt = remoteMap.get(lt.id);
     if (!rt) {
       const localTs = getTaskLastUpdatedMs(lt);
@@ -255,7 +258,7 @@ export function mergeTaskLists(
   }
 
   for (const rt of safeRemote) {
-    if (rt && typeof rt.id === 'string' && !deletedSet.has(rt.id) && !seen.has(rt.id)) {
+    if (rt && typeof rt.id === 'string' && !deletedSet.has(rt.id) && !isCorruptedPeriodTask(rt) && !seen.has(rt.id)) {
       seen.add(rt.id);
       merged.push(remoteMap.get(rt.id) || rt);
     }
@@ -503,7 +506,7 @@ export function applyStateSnapshotToLocalStorage(snapshot: Record<string, any>):
         new Set([
           ...(Array.isArray(localArr) ? localArr : []),
           ...snapshot.invict_renewed_periods,
-        ].filter((p: any) => typeof p === 'string' && /^\d{4}-\d{2}$/.test(p)))
+        ].filter((p: any) => typeof p === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(p)))
       ).sort();
       snapshot.invict_renewed_periods = mergedPeriods;
     } catch {
@@ -834,7 +837,7 @@ function initRemoteSync() {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.map((k) => (k !== 'invict-cache-v24' ? window.caches.delete(k) : Promise.resolve(false)))
+          keys.map((k) => (k !== 'invict-cache-v25' ? window.caches.delete(k) : Promise.resolve(false)))
         )
       )
       .then(startInitialFetch)

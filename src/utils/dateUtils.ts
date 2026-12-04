@@ -25,6 +25,10 @@ export function getNextPeriodString(period: string): string {
 export const DEFAULT_PERIOD = getCurrentPeriodString();
 export const CURRENT_APP_DATE = getTodayDateString();
 
+export function isValidPeriodString(period?: string | null): boolean {
+  return typeof period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
+}
+
 /**
  * Criterio único y canónico en toda la aplicación para determinar si una tarea
  * pertenece a un período mensual ('YYYY-MM'). Garantiza que Matriz Operativa,
@@ -35,14 +39,16 @@ export function isTaskInPeriod(
   task: { monthPeriod?: string; dueDate?: string } | null | undefined,
   period: string
 ): boolean {
-  if (!task || !period) return false;
-  if (task.monthPeriod && /^\d{4}-\d{2}$/.test(task.monthPeriod)) {
+  if (!task || !isValidPeriodString(period)) return false;
+  if (task.monthPeriod) {
+    // Si tiene monthPeriod explícito pero corrupto (ej: '2026-12next'), rechazarlo siempre
+    if (!isValidPeriodString(task.monthPeriod)) return false;
     return task.monthPeriod === period;
   }
-  if (task.dueDate && task.dueDate.startsWith(period)) {
-    return true;
+  if (task.dueDate && /^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(task.dueDate)) {
+    return task.dueDate.startsWith(`${period}-`);
   }
-  return (task.monthPeriod || DEFAULT_PERIOD) === period;
+  return DEFAULT_PERIOD === period;
 }
 
 const MONTH_NAMES_ES = [
@@ -68,11 +74,14 @@ export function formatCurrentFullDate(): string {
   return `${day} de ${monthName} de ${year}`;
 }
 
-export function getAdjacentPeriod(periodStr: string, delta: number): string {
-  const parts = (periodStr || DEFAULT_PERIOD).split('-');
+export function getAdjacentPeriod(periodStr: string, delta: number | 'prev' | 'next'): string {
+  const safePeriod = isValidPeriodString(periodStr) ? periodStr : getCurrentPeriodString();
+  const parts = safePeriod.split('-');
   let year = parseInt(parts[0], 10);
   let month = parseInt(parts[1], 10);
-  month += delta;
+  const numericDelta =
+    delta === 'prev' ? -1 : delta === 'next' ? 1 : (typeof delta === 'number' && Number.isFinite(delta) ? Math.trunc(delta) : 0);
+  month += numericDelta;
   while (month > 12) {
     month -= 12;
     year += 1;

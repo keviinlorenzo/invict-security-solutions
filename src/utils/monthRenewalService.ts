@@ -1,6 +1,6 @@
 import { Task } from '../types';
 import { STANDARD_FIXED_TASKS_TEMPLATE } from '../data/mockData';
-import { getAdjacentPeriod } from './dateUtils';
+import { getAdjacentPeriod, isValidPeriodString } from './dateUtils';
 
 const DAY_NAMES_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const STOPPED_MONTHLY_STORAGE_KEY = 'invict_stopped_monthly_tasks';
@@ -30,9 +30,9 @@ export function isPeriodRenewed(period: string): boolean {
 }
 
 export function markPeriodRenewed(period: string): string[] {
-  if (typeof window === 'undefined' || !period) return [];
+  if (typeof window === 'undefined' || !isValidPeriodString(period)) return [];
   try {
-    const current = getRenewedPeriods();
+    const current = getRenewedPeriods().filter((p) => isValidPeriodString(p));
     const merged = Array.from(new Set([...current, period])).sort();
     localStorage.setItem(RENEWED_PERIODS_STORAGE_KEY, JSON.stringify(merged));
     return merged;
@@ -44,9 +44,9 @@ export function markPeriodRenewed(period: string): string[] {
 export function mergeRenewedPeriods(extraPeriods: string[]): string[] {
   if (typeof window === 'undefined') return [];
   try {
-    const current = getRenewedPeriods();
+    const current = getRenewedPeriods().filter((p) => isValidPeriodString(p));
     const validExtra = Array.isArray(extraPeriods)
-      ? extraPeriods.filter((p): p is string => typeof p === 'string' && /^\d{4}-\d{2}$/.test(p))
+      ? extraPeriods.filter((p): p is string => isValidPeriodString(p))
       : [];
     const merged = Array.from(new Set([...current, ...validExtra])).sort();
     localStorage.setItem(RENEWED_PERIODS_STORAGE_KEY, JSON.stringify(merged));
@@ -249,6 +249,9 @@ export function renewWeeklyFixedTasksForPeriod(
   targetPeriod: string,
   deletedTaskIds: string[] = []
 ): { updatedTasks: Task[]; addedCount: number; seriesCount: number } {
+  if (!isValidPeriodString(targetPeriod)) {
+    return { updatedTasks: existingTasks, addedCount: 0, seriesCount: 0 };
+  }
   const deletedSet = new Set(deletedTaskIds);
   const sourcePeriod = findSourcePeriodForNature(existingTasks, targetPeriod, 'Fija Semanal');
 
@@ -527,6 +530,14 @@ export function projectActiveFixedTasksForPeriod(
   weeklyAddedCount: number;
   totalAddedCount: number;
 } {
+  if (!isValidPeriodString(targetPeriod)) {
+    return {
+      updatedTasks: existingTasks,
+      monthlyAddedCount: 0,
+      weeklyAddedCount: 0,
+      totalAddedCount: 0,
+    };
+  }
   const candidatesMonthly = buildActiveMonthlyFixedTasksForPeriod(existingTasks, targetPeriod, deletedTaskIds);
   const existingInTarget = existingTasks.filter(t => (t.monthPeriod || '') === targetPeriod);
 

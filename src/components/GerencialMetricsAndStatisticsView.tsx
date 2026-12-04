@@ -448,7 +448,7 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
               <Calendar className="w-3.5 h-3.5 text-rose-400 shrink-0" />
               <button
                 type="button"
-                onClick={() => onPeriodChange(getAdjacentPeriod(currentPeriod, 'prev'))}
+                onClick={() => onPeriodChange(getAdjacentPeriod(currentPeriod, -1))}
                 className="p-1 text-slate-400 hover:text-white cursor-pointer"
                 title="Mes anterior"
               >
@@ -459,7 +459,7 @@ export const GerencialMetricsAndStatisticsView: React.FC<GerencialMetricsAndStat
               </span>
               <button
                 type="button"
-                onClick={() => onPeriodChange(getAdjacentPeriod(currentPeriod, 'next'))}
+                onClick={() => onPeriodChange(getAdjacentPeriod(currentPeriod, 1))}
                 className="p-1 text-slate-400 hover:text-white cursor-pointer"
                 title="Mes siguiente"
               >
