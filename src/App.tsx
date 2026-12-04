@@ -81,6 +81,8 @@ import {
   resetMonthToStandardFixedTasks,
   buildWeeklyTaskInstancesForMonth,
   renewWeeklyFixedTasksForPeriod,
+  getWeeklyDatesForMonth,
+  getDayOfWeekFromDateString,
   getDayOfWeekLabel,
   getMonthlyTaskSeriesKey,
   setMonthlyTaskStopped,
@@ -895,10 +897,14 @@ export default function App() {
     const userProf = currentPersona.profileType || determineProfileFromEmail(currentPersona.email);
 
     if (newTaskData.nature === 'Fija Semanal') {
+      const targetPeriod = newTaskData.monthPeriod && isValidPeriodString(newTaskData.monthPeriod)
+        ? newTaskData.monthPeriod
+        : currentPeriod;
       const mod = logCloudModification('Registró tarea Fija Semanal con repetición automática', undefined, newTaskData.title);
       const weeklyInstances = buildWeeklyTaskInstancesForMonth(
         {
           ...newTaskData,
+          monthPeriod: targetPeriod,
           updatedAtMs: nowMs,
           lastModifiedBy: {
             name: currentPersona.name,
@@ -909,7 +915,7 @@ export default function App() {
           lastModifiedAction: 'Creación de serie Fija Semanal',
           history: [mod],
         },
-        currentPeriod,
+        targetPeriod,
         newTaskData.dueDate
       ).map((inst) => ({ ...inst, updatedAtMs: nowMs }));
 
@@ -918,6 +924,9 @@ export default function App() {
       if (selectedArea !== 'TODOS' && selectedArea !== newTaskData.area) {
         setSelectedArea(newTaskData.area);
       }
+      if (targetPeriod !== currentPeriod) {
+        setCurrentPeriod(targetPeriod);
+      }
       broadcastCloudChange(
         'TASK_MUTATION',
         `${currentPersona.name} (${userProf}) registró la tarea Fija Semanal "${newTaskData.title}" (${weeklyInstances.length} semanas)`,
@@ -925,7 +934,7 @@ export default function App() {
         updatedTasks
       );
       showToast(
-        `¡Tarea Fija Semanal registrada! Se anotaron sistemáticamente ${weeklyInstances.length} semanas en ${formatPeriodName(currentPeriod)} (${getDayOfWeekLabel(weeklyInstances[0]?.weeklyDayOfWeek)}).`
+        `¡Tarea Fija Semanal registrada! Se anotaron sistemáticamente ${weeklyInstances.length} semanas en ${formatPeriodName(targetPeriod)} (${getDayOfWeekLabel(weeklyInstances[0]?.weeklyDayOfWeek)}).`
       );
       return;
     }
@@ -1177,7 +1186,15 @@ export default function App() {
         }
         return t;
       });
-      updatedTasks = renewWeeklyFixedTasksForPeriod(reactivated, currentPeriod).updatedTasks;
+      const targetPeriod = targetTask.monthPeriod && isValidPeriodString(targetTask.monthPeriod)
+        ? targetTask.monthPeriod
+        : currentPeriod;
+      updatedTasks = renewWeeklyFixedTasksForPeriod(
+        reactivated,
+        targetPeriod,
+        getDeletedTaskIds(),
+        { forceRecreate: true, onlySeriesId: targetTask.weeklySeriesId }
+      ).updatedTasks;
     }
 
     setTasks(updatedTasks);
@@ -1263,9 +1280,31 @@ export default function App() {
     const formatted = formatModificationTimestamp(new Date(nowMs));
     const userProf = currentPersona.profileType || determineProfileFromEmail(currentPersona.email);
     const mod = logCloudModification(actionDescription, undefined, updatedTask.title);
+    const prevTask = tasks.find(t => t.id === updatedTask.id);
+    const targetPeriod = updatedTask.monthPeriod && isValidPeriodString(updatedTask.monthPeriod)
+      ? updatedTask.monthPeriod
+      : currentPeriod;
+
+    // Si es Fija Semanal, asegurar seriesId, weeklyDayOfWeek y número de semana real en el mes
+    let normalizedWeeklyFields: Partial<Task> = {};
+    if (updatedTask.nature === 'Fija Semanal') {
+      const dow = updatedTask.weeklyDayOfWeek !== undefined
+        ? updatedTask.weeklyDayOfWeek
+        : getDayOfWeekFromDateString(updatedTask.dueDate);
+      const seriesId = updatedTask.weeklySeriesId || `wseries-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
+      const monthDates = getWeeklyDatesForMonth(targetPeriod, dow);
+      const wkIdx = monthDates.indexOf(updatedTask.dueDate);
+      normalizedWeeklyFields = {
+        weeklySeriesId: seriesId,
+        weeklyDayOfWeek: dow,
+        weeklyRecurrenceStopped: updatedTask.weeklyRecurrenceStopped ?? false,
+        weekNumberInMonth: wkIdx >= 0 ? wkIdx + 1 : (updatedTask.weekNumberInMonth || 1),
+      };
+    }
 
     const taskWithAudit: Task = {
       ...updatedTask,
+      ...normalizedWeeklyFields,
       updatedAtMs: nowMs,
       lastModifiedBy: {
         name: currentPersona.name,
@@ -1277,20 +1316,20 @@ export default function App() {
       history: [mod, ...(updatedTask.history || [])],
     };
 
-    const updatedTasks = tasks.map(t => {
+    let updatedTasks = tasks.map(t => {
       if (t.id === updatedTask.id) return taskWithAudit;
       if (
-        updatedTask.weeklySeriesId &&
-        t.weeklySeriesId === updatedTask.weeklySeriesId &&
+        taskWithAudit.weeklySeriesId &&
+        t.weeklySeriesId === taskWithAudit.weeklySeriesId &&
         t.status !== 'Completada'
       ) {
         return {
           ...t,
-          title: updatedTask.title,
-          area: updatedTask.area,
-          assignee: updatedTask.assignee,
-          priority: updatedTask.priority,
-          notes: updatedTask.notes,
+          title: taskWithAudit.title,
+          area: taskWithAudit.area,
+          assignee: taskWithAudit.assignee,
+          priority: taskWithAudit.priority,
+          notes: taskWithAudit.notes,
           updatedAtMs: nowMs,
           lastModifiedBy: {
             name: currentPersona.name,
@@ -1303,6 +1342,30 @@ export default function App() {
       }
       return t;
     });
+
+    // Si se convirtió la tarea a "Fija Semanal" o quedó una única instancia semanal activa en el mes,
+    // proyectar automáticamente las semanas faltantes del mes para ese día de la semana.
+    if (taskWithAudit.nature === 'Fija Semanal' && !taskWithAudit.weeklyRecurrenceStopped) {
+      const convertedToWeekly = prevTask?.nature !== 'Fija Semanal';
+      const sameSeriesInMonth = updatedTasks.filter(
+        t =>
+          t.nature === 'Fija Semanal' &&
+          (t.monthPeriod || currentPeriod) === targetPeriod &&
+          (t.weeklySeriesId === taskWithAudit.weeklySeriesId ||
+            (t.area === taskWithAudit.area &&
+              (t.assignee || '').trim().toLowerCase() === (taskWithAudit.assignee || '').trim().toLowerCase() &&
+              t.title.trim().toLowerCase() === taskWithAudit.title.trim().toLowerCase()))
+      );
+      if (convertedToWeekly || sameSeriesInMonth.length <= 1) {
+        updatedTasks = renewWeeklyFixedTasksForPeriod(
+          updatedTasks,
+          targetPeriod,
+          getDeletedTaskIds(),
+          { forceRecreate: true, onlySeriesId: taskWithAudit.weeklySeriesId }
+        ).updatedTasks;
+      }
+    }
+
     setTasks(updatedTasks);
     setSelectedTaskForDetail(taskWithAudit);
 

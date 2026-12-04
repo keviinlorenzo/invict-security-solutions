@@ -164,6 +164,8 @@ export function getWeeklyDatesForMonth(
 
 /**
  * Construye las instancias semanales de una tarea Fija Semanal para un período determinado.
+ * Si la fecha seleccionada cae al final del mes y dejaría solo 1 ocurrencia, genera automáticamente
+ * todas las semanas del mes (o desde hoy en adelante en el mes en curso) para ese día de la semana.
  */
 export function buildWeeklyTaskInstancesForMonth(
   baseTask: Omit<Task, 'id'>,
@@ -176,9 +178,20 @@ export function buildWeeklyTaskInstancesForMonth(
       : getDayOfWeekFromDateString(startFromDate || baseTask.dueDate);
   const seriesId = baseTask.weeklySeriesId || `wseries-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const allMonthDates = getWeeklyDatesForMonth(targetPeriod, dayOfWeek);
-  const filteredDates = startFromDate
+  let filteredDates = startFromDate
     ? getWeeklyDatesForMonth(targetPeriod, dayOfWeek, startFromDate)
     : allMonthDates;
+
+  // Si el usuario eligió una fecha al final del mes (ej. 31/12) pensando en el cierre del mes,
+  // evitar crear solo 1 instancia y agendar todas las semanas restantes (o todo el mes).
+  if (filteredDates.length <= 1 && allMonthDates.length > 1) {
+    const today = new Date();
+    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const fromToday = todayIso.startsWith(`${targetPeriod}-`)
+      ? getWeeklyDatesForMonth(targetPeriod, dayOfWeek, todayIso)
+      : allMonthDates;
+    filteredDates = fromToday.length > 1 ? fromToday : allMonthDates;
+  }
 
   return filteredDates.map((dateStr, idx) => {
     const weekNum = allMonthDates.indexOf(dateStr) >= 0 ? allMonthDates.indexOf(dateStr) + 1 : idx + 1;
@@ -247,11 +260,14 @@ function findSourcePeriodForNature(
 export function renewWeeklyFixedTasksForPeriod(
   existingTasks: Task[],
   targetPeriod: string,
-  deletedTaskIds: string[] = []
+  deletedTaskIds: string[] = [],
+  options?: { forceRecreate?: boolean; onlySeriesId?: string }
 ): { updatedTasks: Task[]; addedCount: number; seriesCount: number } {
   if (!isValidPeriodString(targetPeriod)) {
     return { updatedTasks: existingTasks, addedCount: 0, seriesCount: 0 };
   }
+  const forceRecreate = Boolean(options?.forceRecreate);
+  const onlySeriesId = options?.onlySeriesId;
   const deletedSet = new Set(deletedTaskIds);
   const sourcePeriod = findSourcePeriodForNature(existingTasks, targetPeriod, 'Fija Semanal');
 
@@ -330,22 +346,29 @@ export function renewWeeklyFixedTasksForPeriod(
   const now = Date.now();
 
   seriesMap.forEach((templateTask, seriesKey) => {
+    const seriesId = templateTask.weeklySeriesId || seriesKey;
+    if (onlySeriesId && seriesId !== onlySeriesId && seriesKey !== onlySeriesId) return;
+
     const dayOfWeek =
       templateTask.weeklyDayOfWeek !== undefined
         ? templateTask.weeklyDayOfWeek
         : getDayOfWeekFromDateString(templateTask.dueDate);
-    const seriesId = templateTask.weeklySeriesId || seriesKey;
     const weekDates = getWeeklyDatesForMonth(targetPeriod, dayOfWeek);
     const slug = buildDeterministicTaskSlug(templateTask.area, templateTask.title, templateTask.assignee);
 
     weekDates.forEach((dateStr, idx) => {
-      const deterministicId = `task-wk-${targetPeriod}-w${idx + 1}-${slug}`;
-      if (deletedSet.has(deterministicId)) return;
+      const baseDeterministicId = `task-wk-${targetPeriod}-w${idx + 1}-${slug}`;
+      if (!forceRecreate && deletedSet.has(baseDeterministicId)) return;
+      const effectiveId =
+        forceRecreate && deletedSet.has(baseDeterministicId)
+          ? `task-wk-${targetPeriod}-w${idx + 1}-r${now.toString(36)}-${slug}`
+          : baseDeterministicId;
 
       const alreadyExists =
         existingTasks.some(
           existing =>
-            existing.id === deterministicId ||
+            existing.id === effectiveId ||
+            existing.id === baseDeterministicId ||
             (existing.nature === 'Fija Semanal' &&
               (existing.monthPeriod || '2026-10') === targetPeriod &&
               existing.dueDate === dateStr &&
@@ -355,7 +378,7 @@ export function renewWeeklyFixedTasksForPeriod(
         ) ||
         newWeeklyTasks.some(
           added =>
-            added.id === deterministicId ||
+            added.id === effectiveId ||
             (added.dueDate === dateStr &&
               getTaskCompositeKey(added.area, added.assignee, added.title) ===
                 getTaskCompositeKey(templateTask.area, templateTask.assignee, templateTask.title))
@@ -363,7 +386,7 @@ export function renewWeeklyFixedTasksForPeriod(
 
       if (!alreadyExists) {
         newWeeklyTasks.push({
-          id: deterministicId,
+          id: effectiveId,
           area: templateTask.area,
           title: templateTask.title,
           assignee: templateTask.assignee,
