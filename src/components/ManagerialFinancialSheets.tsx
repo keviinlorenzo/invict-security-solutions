@@ -40,6 +40,7 @@ import {
   parseFlexibleHours,
   saveManagerialMonthData,
   getManagerialMonthData,
+  ensureManagerialMonthRolledOver,
   mergeManagerialMonthData,
   sortSalariesAlphabetically,
   ManagerialMonthData,
@@ -67,7 +68,7 @@ import {
   exportBankExpensesToPDF,
   exportProfitabilityToPDF
 } from '../utils/pdfExportUtils';
-import { formatCurrencyARS } from '../utils/dateUtils';
+import { formatCurrencyARS, getCurrentPeriodString, formatPeriodName } from '../utils/dateUtils';
 import { forceSaveToCloudNow, subscribeToCloudSync } from '../utils/cloudSyncService';
 
 export interface BankColorTheme {
@@ -197,7 +198,18 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
   );
 
   useEffect(() => {
-    setSheetsData(getManagerialMonthData(currentPeriod));
+    // Al abrir el mes en curso, si aún no tiene datos reales propios, duplicar automáticamente desde el mes anterior
+    if (currentPeriod === getCurrentPeriodString()) {
+      const res = ensureManagerialMonthRolledOver(currentPeriod);
+      setSheetsData(res.data);
+      if (res.rolledOver && res.fromPeriod && onNotify) {
+        onNotify(
+          `Planillas de ${formatPeriodName(currentPeriod)} iniciadas automáticamente con Clientes, Sueldos y Gastos Fijos de ${formatPeriodName(res.fromPeriod)}.`
+        );
+      }
+    } else {
+      setSheetsData(getManagerialMonthData(currentPeriod));
+    }
   }, [currentPeriod]);
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);

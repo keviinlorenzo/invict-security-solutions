@@ -90,7 +90,7 @@ import {
   markPeriodRenewed,
   mergeRenewedPeriods
 } from './utils/monthRenewalService';
-import { resetMonthDataToZero } from './data/managerialSheetsData';
+import { resetMonthDataToZero, ensureManagerialMonthRolledOver } from './data/managerialSheetsData';
 import { getEmailNotificationLogs } from './utils/emailAlertService';
 import { registerServiceWorker } from './utils/serviceWorkerManager';
 import { checkAndTriggerDeadlineNotifications, checkAndTriggerContractExpiryNotifications } from './utils/notificationService';
@@ -664,10 +664,25 @@ export default function App() {
   };
 
   // Renovación automática mes a mes de tareas Fijas Mensuales y Fijas Semanales activas
-  // Solo se ejecuta una vez sincronizada la nube y únicamente al llegar al mes real en curso (YYYY-MM válido)
+  // y duplicado automático de Planillas de Gerencia (Clientes, Sueldos, Gastos Fijos) al entrar en el nuevo mes
+  const attemptedManagerialRolloverRef = React.useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!hasInitialCloudSync) return;
     if (!isValidPeriodString(currentPeriod) || currentPeriod !== getCurrentPeriodString()) return;
+
+    // 1. Duplicado automático de Planillas de Gerencia (Clientes, Sueldos del Personal y Gastos Fijos)
+    if (!attemptedManagerialRolloverRef.current.has(currentPeriod)) {
+      attemptedManagerialRolloverRef.current.add(currentPeriod);
+      const sheetRes = ensureManagerialMonthRolledOver(currentPeriod);
+      if (sheetRes.rolledOver && sheetRes.fromPeriod) {
+        showToast(
+          `📊 Planillas de Gerencia de ${formatPeriodName(currentPeriod)} iniciadas automáticamente con Clientes, Sueldos y Gastos Fijos de ${formatPeriodName(sheetRes.fromPeriod)}.`
+        );
+      }
+    }
+
+    // 2. Renovación automática de Tareas Fijas Mensuales y Fijas Semanales
     if (isPeriodRenewed(currentPeriod) || attemptedAutoRenewRef.current.has(currentPeriod)) return;
 
     attemptedAutoRenewRef.current.add(currentPeriod);

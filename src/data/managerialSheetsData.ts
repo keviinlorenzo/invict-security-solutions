@@ -1,7 +1,7 @@
 // Managerial Sheets & Financial Module for INVICT SECURITY SOLUTIONS S.A.
 // Strict security: Access restricted to GERENCIA (Yamila, Laura, Domingo)
 import * as XLSX from 'xlsx';
-import { getCurrentPeriodString } from '../utils/dateUtils';
+import { getCurrentPeriodString, getAdjacentPeriod, isValidPeriodString } from '../utils/dateUtils';
 import { broadcastCloudChange, markRecordIdsDeleted } from '../utils/cloudSyncService';
 
 export interface FixedExpenseItem {
@@ -172,6 +172,7 @@ export interface ManagerialMonthData {
   updatedAt?: number;
   resetAt?: number;
   deletedItemIds?: string[];
+  rolledOverFrom?: string;
 }
 
 const STORAGE_PREFIX = 'invict_managerial_sheets_';
@@ -447,38 +448,309 @@ const INITIAL_OCTOBER_DATA: ManagerialMonthData = {
   ],
 };
 
+const MOCK_CLIENT_NAMES = new Set([
+  'kraft san martín s.a.',
+  'bodegas luján de cuyo',
+  'fuesmen sede maipú',
+  'parque industrial godoy cruz',
+  'logística cuyo centro de carga',
+]);
+
+const MOCK_SALARY_NAMES = new Set([
+  'aguero, luciano',
+  'benitez, marcos',
+  'fernandez, claudio',
+  'gomez, roberto',
+  'morales, cristian',
+  'perez, marcelo',
+  'rodriguez, walter',
+]);
+
+function buildSheetItemSlug(rawInput: string): string {
+  const normalized = (rawInput || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  let hash = 0;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0;
+  }
+  return `${normalized.slice(0, 20)}-${hash.toString(36)}`;
+}
+
+/**
+ * Detecta si una planilla mensual contiene únicamente los datos ficticios de demostración
+ * (INITIAL_OCTOBER_DATA) sin haber recibido datos reales de la empresa.
+ */
+export function isMockTemplateManagerialSheet(data: ManagerialMonthData | null | undefined): boolean {
+  if (!data || typeof data !== 'object') return true;
+  if (data.rolledOverFrom) return false;
+  const clients = Array.isArray(data.clientBilling) ? data.clientBilling : [];
+  const salaries = Array.isArray(data.salaries) ? data.salaries : [];
+  if (clients.length === 0 && salaries.length === 0) return true;
+  if (clients.length > 5 || salaries.length > 7) return false;
+
+  const allClientsMock =
+    clients.length > 0 &&
+    clients.every((c) => MOCK_CLIENT_NAMES.has((c.clientName || '').trim().toLowerCase()));
+  const allSalariesMock =
+    salaries.length > 0 &&
+    salaries.every((s) => MOCK_SALARY_NAMES.has((s.fullName || '').trim().toLowerCase()));
+
+  return allClientsMock && allSalariesMock;
+}
+
+/**
+ * Normaliza fórmulas de horas/IVA/neto y orden alfabético en una planilla mensual.
+ */
+function normalizeManagerialMonthData(parsed: ManagerialMonthData): ManagerialMonthData {
+  if (!parsed.bankExpenses) {
+    parsed.bankExpenses = INITIAL_OCTOBER_DATA.bankExpenses;
+  }
+  if (Array.isArray(parsed.clientBilling)) {
+    parsed.clientBilling = parsed.clientBilling.map((c: ClientBillingItem) => {
+      const hInfo = parseFlexibleHours(
+        c.totalHoursInput !== undefined ? c.totalHoursInput : c.totalHours
+      );
+      const hasVat = c.includesVat !== undefined ? c.includesVat : (c.vatAmount || 0) > 0;
+      const formulas = computeClientBillingFormulas(
+        c.hourlyRate || 0,
+        hInfo.decimalHours,
+        c.withholdings || 0,
+        hasVat
+      );
+      return {
+        ...c,
+        totalHours: hInfo.decimalHours,
+        includesVat: hasVat,
+        vatAmount: formulas.vatAmount,
+        totalNet: formulas.totalNet,
+      };
+    });
+  }
+  return parsed;
+}
+
+/**
+ * Busca la planilla gerencial real más reciente anterior a `targetPeriod`
+ * (priorizando el mes inmediatamente anterior) para duplicar sus datos maestros al nuevo mes.
+ */
+export function findLatestPreviousRealManagerialSheet(targetPeriod: string): ManagerialMonthData | null {
+  if (typeof window === 'undefined' || !isValidPeriodString(targetPeriod)) return null;
+
+  const prevPeriod = getAdjacentPeriod(targetPeriod, -1);
+  const candidates: string[] = [];
+
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k || !k.startsWith(STORAGE_PREFIX)) continue;
+    const p = k.slice(STORAGE_PREFIX.length);
+    if (!isValidPeriodString(p) || p >= targetPeriod) continue;
+    candidates.push(p);
+  }
+
+  // Ordenar: primero el mes inmediatamente anterior, luego descendente del más reciente al más antiguo
+  candidates.sort((a, b) => {
+    if (a === prevPeriod) return -1;
+    if (b === prevPeriod) return 1;
+    return b.localeCompare(a);
+  });
+
+  for (const p of candidates) {
+    try {
+      const raw = localStorage.getItem(`${STORAGE_PREFIX}${p}`);
+      if (!raw) continue;
+      const parsed: ManagerialMonthData = JSON.parse(raw);
+      if (!isMockTemplateManagerialSheet(parsed)) {
+        return normalizeManagerialMonthData(parsed);
+      }
+    } catch {
+      // skip invalid entry
+    }
+  }
+  return null;
+}
+
+/**
+ * Duplica los datos maestros de un mes anterior hacia `targetPeriod` usando IDs 100% determinísticos:
+ * - Clientes (Facturación): se duplican todos editables, con estado IMPAGO y vencimiento ajustado al mes.
+ * - Sueldos del Personal: se duplica toda la nómina (vínculo con cliente remapeado), anticipos en $0 y estado PENDIENTE.
+ * - Gastos Fijos: se duplican los rubros/conceptos recurrentes con sus montos de referencia editables y estado IMPAGO.
+ * - Gastos Bancarios (variables): se conserva la estructura de conceptos en $0 e IMPAGO para cargar el extracto del nuevo mes.
+ */
+export function cloneManagerialSheetForNewPeriod(
+  sourceData: ManagerialMonthData,
+  targetPeriod: string
+): ManagerialMonthData {
+  const now = Date.now();
+  const [targetYearStr, targetMonthStr] = targetPeriod.split('-');
+  const maxDays = new Date(parseInt(targetYearStr, 10) || 2026, parseInt(targetMonthStr, 10) || 12, 0).getDate();
+
+  const shiftDateToPeriod = (dateStr?: string): string | undefined => {
+    if (!dateStr || !dateStr.includes('-')) return dateStr;
+    const parts = dateStr.split('-');
+    if (parts.length !== 3) return dateStr;
+    const day = Math.min(maxDays, Math.max(1, parseInt(parts[2], 10) || 15));
+    return `${targetYearStr}-${targetMonthStr}-${String(day).padStart(2, '0')}`;
+  };
+
+  // 1. Clientes Facturación (con mapa oldId -> newId para preservar vínculos de rentabilidad por cliente)
+  const oldClientIdToNewId = new Map<string, string>();
+  const usedClientIds = new Set<string>();
+  const clonedClients: ClientBillingItem[] = (sourceData.clientBilling || []).map((c, idx) => {
+    let newId = `cl-${targetPeriod}-${buildSheetItemSlug(c.clientName || `cliente-${idx + 1}`)}`;
+    if (usedClientIds.has(newId)) newId = `${newId}-${idx + 1}`;
+    usedClientIds.add(newId);
+    if (c.id) oldClientIdToNewId.set(c.id, newId);
+
+    const hInfo = parseFlexibleHours(c.totalHoursInput !== undefined ? c.totalHoursInput : c.totalHours);
+    const hasVat = c.includesVat !== undefined ? c.includesVat : (c.vatAmount || 0) > 0;
+    const formulas = computeClientBillingFormulas(
+      c.hourlyRate || 0,
+      hInfo.decimalHours,
+      c.withholdings || 0,
+      hasVat
+    );
+
+    return {
+      ...c,
+      id: newId,
+      totalHours: hInfo.decimalHours,
+      includesVat: hasVat,
+      vatAmount: formulas.vatAmount,
+      totalNet: formulas.totalNet,
+      status: 'IMPAGO',
+      dueDate: shiftDateToPeriod(c.dueDate),
+      invoiceNumber: '',
+      updatedAt: now,
+    };
+  });
+
+  // 2. Sueldos del Personal (nómina completa con anticipo $0 y estado PENDIENTE, ordenada A-Z)
+  const usedSalaryIds = new Set<string>();
+  const clonedSalaries: EmployeeSalaryItem[] = sortSalariesAlphabetically(
+    (sourceData.salaries || []).map((s, idx) => {
+      let newId = `sal-${targetPeriod}-${buildSheetItemSlug(`${s.fullName || ''}-${s.objectiveOrRole || idx + 1}`)}`;
+      if (usedSalaryIds.has(newId)) newId = `${newId}-${idx + 1}`;
+      usedSalaryIds.add(newId);
+
+      const remappedClientId =
+        s.assignedClientId && oldClientIdToNewId.has(s.assignedClientId)
+          ? oldClientIdToNewId.get(s.assignedClientId)
+          : s.assignedClientId;
+
+      return {
+        ...s,
+        id: newId,
+        assignedClientId: remappedClientId,
+        advance: 0,
+        status: 'PENDIENTE',
+        receipt: `REC-${targetPeriod.replace('-', '')}-${1000 + idx + 1}`,
+        updatedAt: now,
+      };
+    })
+  );
+
+  // 3. Gastos Fijos recurrentes (conservan rubro, concepto y monto base editable; estado reiniciado a IMPAGO)
+  const usedFixedIds = new Set<string>();
+  const clonedFixed: FixedExpenseItem[] = (sourceData.fixedExpenses || []).map((f, idx) => {
+    let newId = `fx-${targetPeriod}-${buildSheetItemSlug(`${f.category || ''}-${f.concept || idx + 1}`)}`;
+    if (usedFixedIds.has(newId)) newId = `${newId}-${idx + 1}`;
+    usedFixedIds.add(newId);
+
+    return {
+      ...f,
+      id: newId,
+      status: 'IMPAGO',
+      updatedAt: now,
+    };
+  });
+
+  // 4. Gastos Bancarios (son movimientos variables del extracto de cada mes -> el nuevo mes inicia limpio)
+  const clonedBank: BankExpenseItem[] = [];
+
+  return {
+    period: targetPeriod,
+    isClosed: false,
+    fixedExpenses: clonedFixed,
+    bankExpenses: clonedBank,
+    salaries: clonedSalaries,
+    clientBilling: clonedClients,
+    updatedAt: now,
+    rolledOverFrom: sourceData.period,
+    deletedItemIds: [],
+  };
+}
+
+/**
+ * Verifica si el mes `targetPeriod` aún no tiene datos reales (está ausente o en plantilla demo)
+ * y, si existe un mes anterior con datos reales, realiza el duplicado automático y lo guarda en la nube.
+ */
+export function ensureManagerialMonthRolledOver(
+  targetPeriod: string
+): { rolledOver: boolean; fromPeriod?: string; data: ManagerialMonthData } {
+  if (!isValidPeriodString(targetPeriod) || typeof window === 'undefined') {
+    return { rolledOver: false, data: getManagerialMonthData(targetPeriod) };
+  }
+
+  let existingReal: ManagerialMonthData | null = null;
+  let existingRawData: ManagerialMonthData | null = null;
+  try {
+    const raw = localStorage.getItem(`${STORAGE_PREFIX}${targetPeriod}`);
+    if (raw) {
+      const parsed: ManagerialMonthData = JSON.parse(raw);
+      existingRawData = parsed;
+      if (!isMockTemplateManagerialSheet(parsed)) {
+        existingReal = normalizeManagerialMonthData(parsed);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  if (existingReal) {
+    return { rolledOver: false, data: existingReal };
+  }
+
+  const prevReal = findLatestPreviousRealManagerialSheet(targetPeriod);
+  if (!prevReal) {
+    return { rolledOver: false, data: getManagerialMonthData(targetPeriod) };
+  }
+
+  const rolledData = cloneManagerialSheetForNewPeriod(prevReal, targetPeriod);
+  // Si existían IDs de plantilla demo vieja en localStorage/nube para este mes, marcarlos eliminados y usar resetAt para reemplazarla limpiamente
+  if (existingRawData && isMockTemplateManagerialSheet(existingRawData)) {
+    const mockIds = [
+      ...(existingRawData.clientBilling || []).map((c) => c.id),
+      ...(existingRawData.salaries || []).map((s) => s.id),
+      ...(existingRawData.fixedExpenses || []).map((f) => f.id),
+      ...(existingRawData.bankExpenses || []).map((b) => b.id),
+    ].filter(Boolean);
+    rolledData.deletedItemIds = Array.from(new Set(mockIds));
+    rolledData.resetAt = Date.now();
+  }
+
+  saveManagerialMonthData(targetPeriod, rolledData);
+  return { rolledOver: true, fromPeriod: prevReal.period, data: rolledData };
+}
+
 export function getManagerialMonthData(period: string = getCurrentPeriodString()): ManagerialMonthData {
   try {
     const raw = localStorage.getItem(`${STORAGE_PREFIX}${period}`);
     if (raw) {
-      const parsed = JSON.parse(raw);
-      // Backwards compatibility for bankExpenses
-      if (!parsed.bankExpenses) {
-        parsed.bankExpenses = INITIAL_OCTOBER_DATA.bankExpenses;
+      const parsed: ManagerialMonthData = JSON.parse(raw);
+      // Si tiene datos reales (o es octubre base), devolverlos normalizados
+      if (period === '2026-10' || !isMockTemplateManagerialSheet(parsed)) {
+        return normalizeManagerialMonthData(parsed);
       }
-      // Sincronizar fórmulas de Clientes Facturación con soporte de horas + minutos (ej: 271:38hs)
-      if (Array.isArray(parsed.clientBilling)) {
-        parsed.clientBilling = parsed.clientBilling.map((c: ClientBillingItem) => {
-          const hInfo = parseFlexibleHours(
-            c.totalHoursInput !== undefined ? c.totalHoursInput : c.totalHours
-          );
-          const hasVat = c.includesVat !== undefined ? c.includesVat : (c.vatAmount || 0) > 0;
-          const formulas = computeClientBillingFormulas(
-            c.hourlyRate || 0,
-            hInfo.decimalHours,
-            c.withholdings || 0,
-            hasVat
-          );
-          return {
-            ...c,
-            totalHours: hInfo.decimalHours,
-            includesVat: hasVat,
-            vatAmount: formulas.vatAmount,
-            totalNet: formulas.totalNet,
-          };
-        });
+      // Si el almacenamiento local solo tenía la plantilla demo, intentar duplicar desde el mes anterior real
+      const prevReal = findLatestPreviousRealManagerialSheet(period);
+      if (prevReal) {
+        return cloneManagerialSheetForNewPeriod(prevReal, period);
       }
-      return parsed;
+      return normalizeManagerialMonthData(parsed);
     }
   } catch (err) {
     console.error('Error reading managerial data from storage:', err);
@@ -489,7 +761,13 @@ export function getManagerialMonthData(period: string = getCurrentPeriodString()
     return INITIAL_OCTOBER_DATA;
   }
 
-  // Blank template for other new months
+  // Si es un mes nuevo sin datos aún, proyectar automáticamente desde el mes anterior real (Clientes, Sueldos, Gastos Fijos)
+  const prevReal = findLatestPreviousRealManagerialSheet(period);
+  if (prevReal) {
+    return cloneManagerialSheetForNewPeriod(prevReal, period);
+  }
+
+  // Blank template solo si no existe absolutamente ningún mes previo con datos reales
   return {
     period,
     isClosed: false,
@@ -501,6 +779,7 @@ export function getManagerialMonthData(period: string = getCurrentPeriodString()
     bankExpenses: INITIAL_OCTOBER_DATA.bankExpenses.map((b, i) => ({
       ...b,
       id: `bnk-${period}-${i + 1}`,
+      amount: 0,
       status: 'IMPAGO',
     })),
     salaries: INITIAL_OCTOBER_DATA.salaries.map((s, i) => ({
@@ -528,6 +807,12 @@ export function mergeManagerialMonthData(
   }
   if (!localData) return remoteData as ManagerialMonthData;
   if (!remoteData) return localData;
+
+  // Nunca mezclar filas de demostración viejas (Kraft/Aguero) con una planilla real del mes
+  const localIsMock = isMockTemplateManagerialSheet(localData);
+  const remoteIsMock = isMockTemplateManagerialSheet(remoteData);
+  if (localIsMock && !remoteIsMock) return remoteData;
+  if (remoteIsMock && !localIsMock) return localData;
 
   const localReset = Number(localData.resetAt || 0);
   const remoteReset = Number(remoteData.resetAt || 0);
@@ -731,46 +1016,13 @@ export function updateSalaryAdvance(
   };
 }
 
-// Start a new month: closes previous and creates blank slate with recurring fixed structures
+// Start a new month: closes previous and creates new month with deterministic recurring structures
 export function startNewMonth(fromPeriod: string, newPeriod: string): ManagerialMonthData {
   const oldData = getManagerialMonthData(fromPeriod);
   oldData.isClosed = true;
   saveManagerialMonthData(fromPeriod, oldData);
 
-  const now = Date.now();
-  const newData: ManagerialMonthData = {
-    period: newPeriod,
-    isClosed: false,
-    updatedAt: now,
-    fixedExpenses: oldData.fixedExpenses.map((f, i) => ({
-      ...f,
-      id: `fx-${newPeriod}-${i + 1}`,
-      status: 'IMPAGO',
-      updatedAt: now,
-    })),
-    bankExpenses: oldData.bankExpenses.map((b, i) => ({
-      ...b,
-      id: `bnk-${newPeriod}-${i + 1}`,
-      status: 'IMPAGO',
-      updatedAt: now,
-    })),
-    salaries: oldData.salaries.map((s, i) => ({
-      ...s,
-      id: `sal-${newPeriod}-${i + 1}`,
-      advance: 0,
-      status: 'PENDIENTE',
-      receipt: `REC-${newPeriod.replace('-', '')}-${1000 + i + 1}`,
-      updatedAt: now,
-    })),
-    clientBilling: oldData.clientBilling.map((c, i) => ({
-      ...c,
-      id: `cl-${newPeriod}-${i + 1}`,
-      status: 'IMPAGO',
-      invoiceNumber: `FAC-0001-${newPeriod.replace('-', '')}${10 + i}`,
-      updatedAt: now,
-    })),
-  };
-
+  const newData = cloneManagerialSheetForNewPeriod(oldData, newPeriod);
   saveManagerialMonthData(newPeriod, newData);
   return newData;
 }
