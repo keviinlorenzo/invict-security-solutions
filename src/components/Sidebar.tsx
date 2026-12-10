@@ -21,11 +21,12 @@ import {
   TrendingUp,
   Award,
   Laptop,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Percent
 } from 'lucide-react';
 import { InvictLogo } from './InvictLogo';
 
-export type ActiveTab = 'dashboard' | 'statistics' | 'tasks' | 'admin_sheets' | 'reports' | 'calendar' | 'expenses' | 'feed';
+export type ActiveTab = 'dashboard' | 'statistics' | 'tasks' | 'admin_sheets' | 'reports' | 'calendar' | 'expenses' | 'rate_matrix' | 'feed';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -114,6 +115,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: <FileSpreadsheet className="w-4 h-4 text-emerald-400" />,
       restrictedToGerencia: true,
       roleRequiredLabel: 'C-Level',
+    },
+    {
+      id: 'rate_matrix',
+      label: 'Matriz y Aumentos',
+      icon: <Percent className="w-4 h-4 text-cyan-400" />,
+      restrictedToGerencia: true,
+      roleRequiredLabel: 'Ger./Subg.',
     },
     {
       id: 'feed',

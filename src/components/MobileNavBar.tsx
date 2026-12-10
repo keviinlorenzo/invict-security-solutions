@@ -19,7 +19,8 @@ import {
   ArrowRightLeft,
   Compass,
   BarChart3,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Percent
 } from 'lucide-react';
 import { AreaType, UserPersona } from '../types';
 import { ActiveTab } from './Sidebar';
@@ -298,6 +299,25 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                     <div className="flex items-center gap-2">
                       <BarChart3 className="w-4 h-4 text-rose-400" />
                       <span>Métricas y Estadísticas (Hubbard)</span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTabChange('rate_matrix');
+                      setIsDrawerOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      activeTab === 'rate_matrix'
+                        ? 'bg-[#BE2629] text-white'
+                        : 'bg-[#161c28] text-cyan-300 hover:bg-[#1f2738] border border-cyan-800/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Percent className="w-4 h-4 text-cyan-400" />
+                      <span>Matriz y Aumentos</span>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>

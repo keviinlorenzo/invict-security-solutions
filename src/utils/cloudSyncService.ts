@@ -368,6 +368,7 @@ export function collectLocalSharedState(): Record<string, any> {
     STORAGE_KEY_DELETED_POSTS,
     STORAGE_KEY_DELETED_TASKS,
     STORAGE_KEY_DELETED_RECORDS,
+    'invict_rate_increase_matrix',
   ];
   for (const key of sharedKeys) {
     const raw = localStorage.getItem(key);
@@ -444,13 +445,22 @@ function buildDomainScopedSnapshot(
           ('sinDisep' in eventData || 'debeUniforme' in eventData || 'informesClientes' in eventData || 'liquidacionesFinales' in eventData || 'cheques' in eventData)
         ) {
           if (k !== 'invict_admin_informative_sheets') delete snapshot[k];
+        } else if (
+          eventData &&
+          typeof eventData === 'object' &&
+          !Array.isArray(eventData) &&
+          'months' in eventData &&
+          'rows' in eventData
+        ) {
+          if (k !== 'invict_rate_increase_matrix') delete snapshot[k];
         } else if (Array.isArray(eventData)) {
           if (k !== 'invict_fixed_term_contracts') delete snapshot[k];
         } else {
           if (
             !k.startsWith('invict_managerial_sheets_') &&
             k !== 'invict_admin_informative_sheets' &&
-            k !== 'invict_fixed_term_contracts'
+            k !== 'invict_fixed_term_contracts' &&
+            k !== 'invict_rate_increase_matrix'
           ) {
             delete snapshot[k];
           }
@@ -609,6 +619,38 @@ export function applyStateSnapshotToLocalStorage(snapshot: Record<string, any>):
     }
   }
 
+  // 3b. Smart merge Matriz y Aumentos (invict_rate_increase_matrix)
+  if (snapshot.invict_rate_increase_matrix && typeof snapshot.invict_rate_increase_matrix === 'object') {
+    try {
+      const localRaw = localStorage.getItem('invict_rate_increase_matrix');
+      if (localRaw) {
+        const localObj = JSON.parse(localRaw);
+        const remoteObj = snapshot.invict_rate_increase_matrix;
+        const delSet = new Set<string>([
+          ...deletedRecordsArr,
+          ...(Array.isArray(localObj?.deletedRowIds) ? localObj.deletedRowIds : []),
+          ...(Array.isArray(remoteObj?.deletedRowIds) ? remoteObj.deletedRowIds : []),
+        ]);
+        const mergedRows = mergeRecordsById(
+          Array.isArray(localObj?.rows) ? localObj.rows : [],
+          Array.isArray(remoteObj?.rows) ? remoteObj.rows : [],
+          Array.from(delSet),
+          hasPendingLocalPush
+        );
+        const preferLocal = Number(localObj?.updatedAtMs || 0) > Number(remoteObj?.updatedAtMs || 0) && hasPendingLocalPush;
+        const baseObj = preferLocal ? localObj : remoteObj;
+        snapshot.invict_rate_increase_matrix = {
+          ...baseObj,
+          rows: mergedRows.map((r: any, idx: number) => ({ ...r, order: idx + 1 })),
+          deletedRowIds: Array.from(delSet),
+          updatedAtMs: Math.max(Number(localObj?.updatedAtMs || 0), Number(remoteObj?.updatedAtMs || 0)),
+        };
+      }
+    } catch {
+      // fallback
+    }
+  }
+
   for (const [key, value] of Object.entries(snapshot)) {
     if (value !== undefined) {
       try {
@@ -620,6 +662,9 @@ export function applyStateSnapshotToLocalStorage(snapshot: Record<string, any>):
   }
   if (snapshot.invict_admin_informative_sheets && typeof window !== 'undefined') {
     window.dispatchEvent(new Event('invict_admin_sheets_mutation'));
+  }
+  if (snapshot.invict_rate_increase_matrix && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('invict_rate_matrix_mutation'));
   }
 }
 
@@ -839,7 +884,7 @@ function initRemoteSync() {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.map((k) => (k !== 'invict-cache-v30' ? window.caches.delete(k) : Promise.resolve(false)))
+          keys.map((k) => (k !== 'invict-cache-v31' ? window.caches.delete(k) : Promise.resolve(false)))
         )
       )
       .then(startInitialFetch)

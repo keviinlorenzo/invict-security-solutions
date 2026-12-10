@@ -29,6 +29,7 @@ import { TasksMatrixView } from './components/TasksMatrixView';
 import { AdminInformativeSheetsView } from './components/AdminInformativeSheetsView';
 import { ExecutiveReportsView } from './components/ExecutiveReportsView';
 import { ExpensesView } from './components/ExpensesView';
+import { RateIncreaseMatrixView } from './components/RateIncreaseMatrixView';
 import { InvictFeedView } from './components/InvictFeedView';
 import { GerencialMetricsAndStatisticsView } from './components/GerencialMetricsAndStatisticsView';
 import { FooterWatermark } from './components/FooterWatermark';
@@ -1947,7 +1948,7 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           onTabChange={(tab) => {
-          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses') && !isCurrentUserExecutive) {
+          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses' || tab === 'rate_matrix') && !isCurrentUserExecutive) {
             showToast('Acceso Restringido: Este panel es de uso exclusivo para Dirección General y Sub Gerencia.');
             setActiveTab('tasks');
             return;
@@ -2175,6 +2176,13 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'rate_matrix' && (
+              <RateIncreaseMatrixView
+                currentPersona={currentPersona}
+                onNotify={showToast}
+              />
+            )}
+
             {activeTab === 'feed' && (
               <InvictFeedView
                 messages={visibleMessages}
@@ -2240,7 +2248,7 @@ export default function App() {
           const pIsGerencia = p.department === 'GERENCIA' || p.profileType === 'GERENTE';
           const pIsSubGerencia = p.department === 'SUB_GERENCIA' || p.profileType === 'SUB_GERENTE';
           const pIsExecutive = pIsGerencia || pIsSubGerencia;
-          if (!pIsExecutive && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses')) {
+          if (!pIsExecutive && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses' || activeTab === 'rate_matrix')) {
             setActiveTab('tasks');
           }
           if (!pIsGerencia && selectedArea === 'GERENCIA') {
@@ -2335,7 +2343,7 @@ export default function App() {
       <MobileNavBar
         activeTab={activeTab}
         onTabChange={(tab) => {
-          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses') && !isCurrentUserExecutive) {
+          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses' || tab === 'rate_matrix') && !isCurrentUserExecutive) {
             showToast('Acceso Restringido: Este panel es exclusivo de Dirección General y Sub Gerencia.');
             setActiveTab('tasks');
             return;
