@@ -452,7 +452,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    if (!isUserGerencia && activeTab === 'dashboard') {
+    if (!(isUserGerencia || isUserSubGerencia) && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses' || activeTab === 'rate_matrix')) {
       setActiveTab('tasks');
     }
     logCloudModification(
@@ -1712,7 +1712,12 @@ export default function App() {
     currentPersona && (currentPersona.department === 'GERENCIA' || currentPersona.profileType === 'GERENTE')
   );
   const isCurrentUserSubGerencia = Boolean(
-    currentPersona && (currentPersona.department === 'SUB_GERENCIA' || currentPersona.profileType === 'SUB_GERENTE')
+    currentPersona &&
+      (currentPersona.department === 'SUB_GERENCIA' ||
+        currentPersona.profileType === 'SUB_GERENTE' ||
+        (currentPersona.role || '').toLowerCase().includes('sub geren') ||
+        (currentPersona.role || '').toLowerCase().includes('subgeren') ||
+        (currentPersona.role || '').toLowerCase().includes('vicepresid'))
   );
   const isCurrentUserExecutive = isCurrentUserGerencia || isCurrentUserSubGerencia;
 
@@ -1904,7 +1909,12 @@ export default function App() {
           setCurrentPersona(p);
           setSelectedArea((p.department as AreaType) || 'TODOS');
           const pIsGerencia = p.department === 'GERENCIA' || p.profileType === 'GERENTE';
-          if (!pIsGerencia && activeTab === 'dashboard') {
+          const pIsSubGerencia =
+            p.department === 'SUB_GERENCIA' ||
+            p.profileType === 'SUB_GERENTE' ||
+            (p.role || '').toLowerCase().includes('sub geren') ||
+            (p.role || '').toLowerCase().includes('vicepresid');
+          if (!(pIsGerencia || pIsSubGerencia) && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses' || activeTab === 'rate_matrix')) {
             setActiveTab('tasks');
           }
           storeSession({ user: p, token: 'invict-token', loginTime: new Date().toISOString() });

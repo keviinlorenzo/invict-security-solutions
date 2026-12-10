@@ -125,11 +125,18 @@ export function canAccessRateMatrix(persona?: UserPersona | null): boolean {
   if (!persona) return false;
   const dept = (persona.department || '').toUpperCase();
   const prof = (persona.profileType || '').toUpperCase();
+  const role = (persona.role || '').toLowerCase();
+  const email = (persona.email || '').toLowerCase();
   return (
     dept === 'GERENCIA' ||
     prof === 'GERENTE' ||
     dept === 'SUB_GERENCIA' ||
-    prof === 'SUB_GERENTE'
+    prof === 'SUB_GERENTE' ||
+    role.includes('sub geren') ||
+    role.includes('subgeren') ||
+    role.includes('vicepresid') ||
+    email.includes('lauragonzalez') ||
+    email === 'laura@invictsecurity.com.ar'
   );
 }
 

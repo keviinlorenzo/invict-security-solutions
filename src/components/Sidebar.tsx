@@ -59,7 +59,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     currentPersona && (currentPersona.department === 'GERENCIA' || currentPersona.profileType === 'GERENTE')
   );
   const isSubGerencia = Boolean(
-    currentPersona && (currentPersona.department === 'SUB_GERENCIA' || currentPersona.profileType === 'SUB_GERENTE')
+    currentPersona &&
+      (currentPersona.department === 'SUB_GERENCIA' ||
+        currentPersona.profileType === 'SUB_GERENTE' ||
+        (currentPersona.role || '').toLowerCase().includes('sub geren') ||
+        (currentPersona.role || '').toLowerCase().includes('subgeren') ||
+        (currentPersona.role || '').toLowerCase().includes('vicepresid'))
   );
   const isExecutive = isGerencia || isSubGerencia;
 
@@ -222,7 +227,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <nav className="space-y-1">
             {visibleNavItems.map((item) => {
               const isActive = activeTab === item.id;
-              const isRestricted = item.restrictedToGerencia && !isGerencia;
+              const isRestricted = item.restrictedToGerencia && !isExecutive;
               return (
                 <button
                   key={item.id}

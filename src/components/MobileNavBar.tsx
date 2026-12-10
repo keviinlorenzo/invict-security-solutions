@@ -54,7 +54,12 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
 }) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const isGerencia = currentPersona.department === 'GERENCIA' || currentPersona.profileType === 'GERENTE';
-  const isSubGerencia = currentPersona.department === 'SUB_GERENCIA' || currentPersona.profileType === 'SUB_GERENTE';
+  const isSubGerencia =
+    currentPersona.department === 'SUB_GERENCIA' ||
+    currentPersona.profileType === 'SUB_GERENTE' ||
+    (currentPersona.role || '').toLowerCase().includes('sub geren') ||
+    (currentPersona.role || '').toLowerCase().includes('subgeren') ||
+    (currentPersona.role || '').toLowerCase().includes('vicepresid');
   const isExecutive = isGerencia || isSubGerencia;
 
   const areasList: { id: AreaType; label: string; icon: string }[] = [
