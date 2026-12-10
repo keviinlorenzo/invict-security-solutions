@@ -1947,11 +1947,11 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           onTabChange={(tab) => {
-            if ((tab === 'dashboard' || tab === 'statistics') && !isCurrentUserExecutive) {
-              showToast('Acceso Restringido: Este panel es de uso exclusivo para Dirección General y Sub Gerencia.');
-              setActiveTab('tasks');
-              return;
-            }
+          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses') && !isCurrentUserExecutive) {
+            showToast('Acceso Restringido: Este panel es de uso exclusivo para Dirección General y Sub Gerencia.');
+            setActiveTab('tasks');
+            return;
+          }
             setActiveTab(tab);
           }}
           selectedArea={selectedArea}
@@ -2240,7 +2240,7 @@ export default function App() {
           const pIsGerencia = p.department === 'GERENCIA' || p.profileType === 'GERENTE';
           const pIsSubGerencia = p.department === 'SUB_GERENCIA' || p.profileType === 'SUB_GERENTE';
           const pIsExecutive = pIsGerencia || pIsSubGerencia;
-          if (!pIsExecutive && activeTab === 'dashboard') {
+          if (!pIsExecutive && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses')) {
             setActiveTab('tasks');
           }
           if (!pIsGerencia && selectedArea === 'GERENCIA') {
@@ -2283,14 +2283,6 @@ export default function App() {
         defaultArea={selectedArea}
         personas={visiblePersonas}
         currentUser={currentPersona}
-      />
-
-      <NewExpenseModal
-        isOpen={isNewExpenseModalOpen}
-        onClose={() => setIsNewExpenseModalOpen(false)}
-        onAddExpense={handleAddExpense}
-        currentPeriod={currentPeriod}
-        currentPersona={currentPersona}
       />
 
       {/* Google Calendar Mandatory User Confirmation Modal for Mutations */}
@@ -2343,8 +2335,8 @@ export default function App() {
       <MobileNavBar
         activeTab={activeTab}
         onTabChange={(tab) => {
-          if (tab === 'dashboard' && !isCurrentUserExecutive) {
-            showToast('Acceso Restringido: El Dashboard Gerencial es exclusivo de Dirección General y Sub Gerencia.');
+          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses') && !isCurrentUserExecutive) {
+            showToast('Acceso Restringido: Este panel es exclusivo de Dirección General y Sub Gerencia.');
             setActiveTab('tasks');
             return;
           }

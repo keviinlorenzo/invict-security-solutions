@@ -5,7 +5,8 @@ import {
   FixedExpenseItem,
   BankExpenseItem,
   ClientProfitabilityItem,
-  parseFlexibleHours
+  parseFlexibleHours,
+  isSacPeriod
 } from '../data/managerialSheetsData';
 import { calculateDaysRemaining, formatCurrencyARS, formatDateLocale } from './dateUtils';
 
@@ -186,6 +187,7 @@ export function exportClientsToCSV(clients: ClientBillingItem[], period: string 
 }
 
 export function exportSalariesToCSV(salaries: EmployeeSalaryItem[], period: string = '2026-10', fileName?: string) {
+  const showSac = isSacPeriod(period);
   const headers = [
     '#',
     'Apellido y Nombre',
@@ -196,6 +198,7 @@ export function exportSalariesToCSV(salaries: EmployeeSalaryItem[], period: stri
     'Anticipo Solicitado ($)',
     'Neto Cobrado ($)',
     'Estado Pago',
+    ...(showSac ? ['SAC ($)', 'X (SAC) ($)', 'Estado SAC'] : []),
   ];
 
   const rows = salaries.map((s) => {
@@ -203,7 +206,7 @@ export function exportSalariesToCSV(salaries: EmployeeSalaryItem[], period: stri
     const extAmt = s.extraAmount !== undefined ? s.extraAmount : 0;
     const netSalary = Math.round(recAmt + extAmt);
     const netoCobrado = Math.max(0, netSalary - s.advance);
-    return [
+    const baseCols = [
       escapeCSV(s.index),
       escapeCSV(s.fullName),
       escapeCSV(s.objectiveOrRole),
@@ -213,7 +216,15 @@ export function exportSalariesToCSV(salaries: EmployeeSalaryItem[], period: stri
       escapeCSV(s.advance),
       escapeCSV(netoCobrado),
       escapeCSV(s.status),
-    ].join(';');
+    ];
+    if (showSac) {
+      baseCols.push(
+        escapeCSV(Number(s.sacAmount) || 0),
+        escapeCSV(Number(s.sacExtraAmount) || 0),
+        escapeCSV(s.sacStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE')
+      );
+    }
+    return baseCols.join(';');
   });
 
   const watermarkHeader = `# INVICT SECURITY SOLUTIONS S.A. - SUELDOS PERSONAL - PERÍODO: ${period}\n`;
@@ -272,6 +283,8 @@ export function exportBankExpensesToCSV(bankExpenses: BankExpenseItem[], period:
 export function exportProfitabilityToCSV(profitability: ClientProfitabilityItem[], period: string = '2026-10', fileName?: string) {
   const headers = [
     'Cliente',
+    'Cant. Vigiladores',
+    'Vigiladores Asignados',
     'Facturación Neta ($)',
     'Costo Directo ($)',
     'Margen Bruto ($)',
@@ -281,6 +294,8 @@ export function exportProfitabilityToCSV(profitability: ClientProfitabilityItem[
 
   const rows = profitability.map((p) => [
     escapeCSV(p.clientName),
+    escapeCSV(p.assignedEmployeesCount || 0),
+    escapeCSV((p.assignedEmployeeNames || []).join(' | ') || 'Sin asignar'),
     escapeCSV(p.netBilling),
     escapeCSV(p.directCost),
     escapeCSV(p.grossMargin),

@@ -315,39 +315,6 @@ export const ExportReportModal: React.FC<ExportReportModalProps> = ({
               </button>
             </div>
           </div>
-
-          {/* Option 3: Expenses */}
-          <div className="p-4 rounded-2xl bg-[#131722] border border-[#222a3a] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-white text-xs">
-                  3. Rendición de Gastos de Oficina / Caja Chica
-                </span>
-                <span className="text-[10px] text-slate-400 font-mono">
-                  {effectiveExpenses.length} comprobantes
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5 max-w-xl">
-                Comprobantes de combustible YPF, multas REPRIV, uniformes y mantenimiento con estado de pago.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                onClick={handleExportExpensesCSV}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1b2333] hover:bg-[#253046] text-slate-200 border border-[#2d3a52] rounded-xl text-xs font-semibold transition-colors active:scale-95 cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-                <span>CSV</span>
-              </button>
-              <button
-                onClick={handleExportExpensesPDF}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1b2333] hover:bg-[#253046] text-slate-200 border border-[#2d3a52] rounded-xl text-xs font-semibold transition-colors active:scale-95 cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-red-400" />
-                <span>PDF</span>
-              </button>
-            </div>
-          </div>
         </div>
 
         {/* Footer */}

@@ -245,8 +245,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* 4 Main KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 3 Main KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* KPI 1: Cumplimiento Global */}
         <div
           onClick={onNavigateToTasks}
@@ -312,37 +312,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* KPI 3: Gastos de Oficina */}
-        <div
-          onClick={onNavigateToExpenses}
-          className="p-5 bg-[#121620] border border-[#22293b] hover:border-[#38435c] rounded-2xl shadow transition-all cursor-pointer group"
-        >
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider">Gastos de Oficina</span>
-            <div className="p-2 rounded-xl bg-blue-950/40 text-blue-400 border border-blue-800/40">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-white tabular-nums">
-              {formatCurrencyARS(totalExpenses)}
-            </span>
-          </div>
-          <div className="w-full bg-[#1b2232] h-2 rounded-full mt-3 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                budgetUtilization > 90 ? 'bg-red-500' : 'bg-blue-500'
-              }`}
-              style={{ width: `${Math.min(budgetUtilization, 100)}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2 font-mono">
-            <span>Presupuesto $3.2M</span>
-            <span>{budgetUtilization}% ejecutado</span>
-          </div>
-        </div>
-
-        {/* KPI 4: Sector Supervisión (Segregado de Operaciones) */}
+        {/* KPI 3: Sector Supervisión (Segregado de Operaciones) */}
         <div
           onClick={() => onAreaChange('SUPERVISIÓN')}
           className="p-5 bg-[#121620] border border-[#22293b] hover:border-amber-500/50 rounded-2xl shadow transition-all cursor-pointer group"
@@ -376,7 +346,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Dedicated Card for Managerial Excel Spreadsheets in Gastos de Oficina */}
+      {/* Dedicated Card for Managerial Excel Spreadsheets */}
       <div className="p-5 rounded-2xl bg-gradient-to-r from-[#171d2b] via-[#1a2336] to-[#171d2b] border border-cyan-800/40 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="p-3 rounded-2xl bg-cyan-950/80 text-cyan-400 border border-cyan-700/50">
@@ -384,13 +354,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div>
             <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <span>Planillas Gerenciales (Excel) Reubicadas en "Gastos de Oficina"</span>
+              <span>Planillas Gerenciales Interactivas (Excel)</span>
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-300 border border-cyan-700/50">
                 Exclusivo Gerencia C-Level
               </span>
             </h3>
             <p className="text-xs text-slate-300 mt-0.5 max-w-2xl leading-relaxed">
-              Las planillas interactivas de <strong>Clientes (Facturación)</strong>, <strong>Sueldos Personal (Neto)</strong>, <strong>Gastos Fijos</strong>, <strong>Gastos Bancarios</strong> y <strong>Rentabilidad</strong> están ahora integradas en el apartado <strong>Gastos de Oficina</strong>, garantizando que los demás administrativos no tengan acceso a ellas.
+              Gestiona en tiempo real <strong>Clientes (Facturación)</strong>, <strong>Sueldos Personal (Neto y SAC)</strong>, <strong>Gastos Fijos</strong>, <strong>Gastos Bancarios</strong> y <strong>Rentabilidad por Cliente</strong> desde el módulo exclusivo de Planillas Gerenciales.
             </p>
           </div>
         </div>
@@ -399,7 +369,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onClick={onNavigateToExpenses}
           className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow-lg transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
         >
-          <span>Abrir Planillas Gerenciales en Gastos de Oficina</span>
+          <span>Abrir Planillas Gerenciales</span>
           <ArrowUpRight className="w-4 h-4" />
         </button>
       </div>

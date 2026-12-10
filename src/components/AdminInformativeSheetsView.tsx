@@ -836,15 +836,25 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   // --- Handlers: LIQUIDACIONES FINALES (Exclusivo RR.HH. y Gerencia) ---
   const liquidacionesList = sheetsData.liquidacionesFinales || [];
 
+  const getLiquidacionPeriod = (item: LiquidacionFinalItem): string => {
+    const raw = (item.settlementDate || item.exitDate || '').trim();
+    return raw.length >= 7 ? raw.slice(0, 7) : '';
+  };
+
+  const currentMonthLiquidaciones = useMemo(() => {
+    return liquidacionesList.filter((item) => getLiquidacionPeriod(item) === selectedPeriod);
+  }, [liquidacionesList, selectedPeriod]);
+
   const handleAddLiquidacion = () => {
     if (!canEditLiquidaciones) return;
     const today = getTodayDateString();
+    const defaultDateForPeriod = today.startsWith(selectedPeriod) ? today : `${selectedPeriod}-15`;
     const newRow: LiquidacionFinalItem = {
       id: `liq-${Date.now()}`,
       fullName: '',
       assignedObjective: '',
-      exitDate: today,
-      settlementDate: today,
+      exitDate: defaultDateForPeriod,
+      settlementDate: defaultDateForPeriod,
       amount: null,
       observations: '',
       status: 'PENDIENTE',
@@ -856,8 +866,8 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       ...sheetsData,
       liquidacionesFinales: [...liquidacionesList, newRow],
     };
-    updateData(next, `${currentPersona.name} agregó un registro en Liquidaciones Finales`);
-    onNotify?.('Fila agregada en Planilla: Liquidaciones Finales');
+    updateData(next, `${currentPersona.name} agregó un registro en Liquidaciones Finales (${formatPeriodName(selectedPeriod)})`);
+    onNotify?.(`Fila agregada en Liquidaciones Finales (${formatPeriodName(selectedPeriod)})`);
   };
 
   const handleChangeLiquidacion = (
@@ -1028,25 +1038,25 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   const q = searchTerm.toLowerCase().trim();
 
   const filteredLiquidaciones = useMemo(() => {
-    if (!q) return liquidacionesList;
-    return liquidacionesList.filter(
+    if (!q) return currentMonthLiquidaciones;
+    return currentMonthLiquidaciones.filter(
       (i) =>
         (i.fullName || '').toLowerCase().includes(q) ||
         (i.assignedObjective || '').toLowerCase().includes(q) ||
         (i.observations || '').toLowerCase().includes(q) ||
         (i.status === 'PAGO' ? 'pagado pago' : 'pendiente impago').includes(q)
     );
-  }, [liquidacionesList, q]);
+  }, [currentMonthLiquidaciones, q]);
 
-  // Métricas en tiempo real de Liquidaciones Finales
-  const totalLiquidacionesCount = liquidacionesList.length;
-  const paidLiquidacionesCount = liquidacionesList.filter((i) => i.status === 'PAGO').length;
+  // Métricas en tiempo real de Liquidaciones Finales (del período seleccionado)
+  const totalLiquidacionesCount = currentMonthLiquidaciones.length;
+  const paidLiquidacionesCount = currentMonthLiquidaciones.filter((i) => i.status === 'PAGO').length;
   const pendingLiquidacionesCount = totalLiquidacionesCount - paidLiquidacionesCount;
-  const totalLiquidacionesAmount = liquidacionesList.reduce(
+  const totalLiquidacionesAmount = currentMonthLiquidaciones.reduce(
     (acc, i) => acc + (i.amount !== null && i.amount !== undefined && !isNaN(Number(i.amount)) ? Number(i.amount) : 0),
     0
   );
-  const paidLiquidacionesAmount = liquidacionesList
+  const paidLiquidacionesAmount = currentMonthLiquidaciones
     .filter((i) => i.status === 'PAGO')
     .reduce(
       (acc, i) => acc + (i.amount !== null && i.amount !== undefined && !isNaN(Number(i.amount)) ? Number(i.amount) : 0),
@@ -1226,7 +1236,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       doc.setTextColor(20, 25, 35);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
-      doc.text('PLANILLA INFORMATIVA: LIQUIDACIONES FINALES (RR.HH. & GERENCIA)', 14, 28);
+      doc.text(`PLANILLA INFORMATIVA: LIQUIDACIONES FINALES · ${formatPeriodName(selectedPeriod).toUpperCase()}`, 14, 28);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(100, 116, 139);
@@ -1259,9 +1269,9 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
         margin: { bottom: 16, left: 12, right: 12 },
       });
 
-      applyRegisteredCreatorPdfFooter(doc, 'Planilla Informativa: Liquidaciones Finales');
-      doc.save(`INVICT_Liquidaciones_Finales_${new Date().toISOString().slice(0, 10)}.pdf`);
-      onNotify?.('Planilla de Liquidaciones Finales exportada a PDF.');
+      applyRegisteredCreatorPdfFooter(doc, `Planilla Informativa: Liquidaciones Finales (${formatPeriodName(selectedPeriod)})`);
+      doc.save(`INVICT_Liquidaciones_Finales_${selectedPeriod}.pdf`);
+      onNotify?.(`Planilla de Liquidaciones Finales (${formatPeriodName(selectedPeriod)}) exportada a PDF.`);
     } else if (activeSheet === 'cheques') {
       const exportList = sortedVisibleCheques.length > 0 ? sortedVisibleCheques : chequesList;
       const monthCheques = chequesList.filter((c) => (c.paymentDate || '').startsWith(selectedPeriod));
@@ -1430,7 +1440,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       );
       const summaryLine = `# RESUMEN: Total Liquidaciones: ${totalLiquidacionesCount} | Monto Total a Abonar: $${totalLiquidacionesAmount} | Abonado (Pagado): $${paidLiquidacionesAmount} | Resta por Pagar: $${remainingLiquidacionesAmount}\n`;
       const csv =
-        `\uFEFF# ${CSV_REGISTERED_WATERMARK}\n# PLANILLA INFORMATIVA: LIQUIDACIONES FINALES\n` +
+        `\uFEFF# ${CSV_REGISTERED_WATERMARK}\n# PLANILLA INFORMATIVA: LIQUIDACIONES FINALES (${formatPeriodName(selectedPeriod)})\n` +
         summaryLine +
         headers.join(';') +
         '\n' +
@@ -1440,10 +1450,10 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `INVICT_Liquidaciones_Finales_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `INVICT_Liquidaciones_Finales_${selectedPeriod}.csv`;
       a.click();
       URL.revokeObjectURL(url);
-      onNotify?.('Planilla de Liquidaciones Finales exportada a CSV.');
+      onNotify?.(`Planilla de Liquidaciones Finales (${formatPeriodName(selectedPeriod)}) exportada a CSV.`);
     } else if (activeSheet === 'cheques') {
       const exportList = sortedVisibleCheques.length > 0 ? sortedVisibleCheques : chequesList;
       const monthCheques = chequesList.filter((c) => (c.paymentDate || '').startsWith(selectedPeriod));
@@ -1855,7 +1865,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
 
         {/* Search & Month Controls */}
         <div className="flex items-center gap-2 flex-wrap">
-          {(activeSheet === 'informes_clientes' || activeSheet === 'cheques') && (
+          {(activeSheet === 'informes_clientes' || activeSheet === 'cheques' || activeSheet === 'liquidaciones_finales') && (
             <div className="flex items-center gap-1.5 p-1 bg-[#121620] border border-[#22293b] rounded-xl shadow-sm">
               <button
                 type="button"
@@ -1866,7 +1876,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <div className="flex items-center gap-1.5 px-2 text-xs font-bold text-white">
-                <Calendar className={`w-3.5 h-3.5 ${activeSheet === 'cheques' ? 'text-lime-400' : 'text-rose-400'}`} />
+                <Calendar className={`w-3.5 h-3.5 ${activeSheet === 'cheques' ? 'text-lime-400' : activeSheet === 'liquidaciones_finales' ? 'text-emerald-400' : 'text-rose-400'}`} />
                 <span>{formatPeriodName(selectedPeriod)}</span>
               </div>
               <button
@@ -1972,7 +1982,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
               <div className="flex items-center gap-2">
                 <DollarSign className="w-4 h-4 text-emerald-400" />
                 <span className="text-xs font-black uppercase tracking-wider text-white">
-                  Resumen & Métricas de Liquidaciones Finales
+                  Resumen & Métricas de Liquidaciones Finales · {formatPeriodName(selectedPeriod)}
                 </span>
               </div>
               <span className="text-[11px] text-slate-400 font-mono">

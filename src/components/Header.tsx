@@ -621,16 +621,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="w-2 h-2 rounded-full bg-blue-500"></span>
                   Nueva Tarea Rápida
                 </button>
-                <button
-                  onClick={() => {
-                    setShowActionMenu(false);
-                    onOpenNewExpenseModal();
-                  }}
-                  className="w-full text-left px-3.5 py-2 text-xs text-slate-200 hover:bg-[#1a2130] hover:text-white flex items-center gap-2.5 transition-colors cursor-pointer"
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  Registrar Gasto de Oficina
-                </button>
               </div>
             </>
           )}

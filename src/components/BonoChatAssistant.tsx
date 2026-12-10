@@ -321,7 +321,7 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
 
       // Security Filter: Block non-gerencia from sensitive managerial data
       if (!isEffectiveGerencia && sensitiveKeywords.some(k => textLower.includes(k))) {
-        const politeRefusal = `Estimado/a ${currentUser.name.split(' ')[0]}: La información sobre **Sueldos Personales, Retiros Directorio, Descuento Bancos, Clientes, Rentabilidad o Resumen General** es de uso exclusivo y confidencial de la Gerencia General de INVICT Security Solutions S.A.\n\nComo parte del sector administrativo, tienes habilitada la consulta, registro y edición de **"Gastos Comunes"** (insumos, viáticos de supervisores, librería, reparaciones menores). Para coordinar cualquier consulta vinculada a datos societarios, contratos de clientes o retribuciones, por favor contactar directamente con Yamila, Laura o Domingo.`;
+        const politeRefusal = `Estimado/a ${currentUser.name.split(' ')[0]}: La información sobre **Sueldos Personales, Retiros Directorio, Descuento Bancos, Clientes, Rentabilidad o Resumen General** es de uso exclusivo y confidencial de la Gerencia General de INVICT Security Solutions S.A.\n\nPara coordinar cualquier consulta vinculada a datos societarios, contratos de clientes o retribuciones, por favor contactar directamente con Yamila, Laura o Domingo.`;
 
         const bonoMsg: BonoMessage = {
           id: `bono-${Date.now()}`,

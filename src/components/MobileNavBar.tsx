@@ -18,7 +18,8 @@ import {
   Lock,
   ArrowRightLeft,
   Compass,
-  BarChart3
+  BarChart3,
+  FileSpreadsheet
 } from 'lucide-react';
 import { AreaType, UserPersona } from '../types';
 import { ActiveTab } from './Sidebar';
@@ -112,22 +113,40 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
           <span className="text-[10px] mt-0.5 tracking-tight">Planillas</span>
         </button>
 
-        {/* Tab 3: Gastos */}
-        <button
-          type="button"
-          onClick={() => {
-            onTabChange('expenses');
-            setIsDrawerOpen(false);
-          }}
-          className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all cursor-pointer ${
-            activeTab === 'expenses'
-              ? 'text-white font-bold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Receipt className={`w-5 h-5 ${activeTab === 'expenses' ? 'text-emerald-400' : 'text-slate-400'}`} />
-          <span className="text-[10px] mt-0.5 tracking-tight">Gastos</span>
-        </button>
+        {/* Tab 3: Planillas Gerenciales (solo C-Level) o Calendario */}
+        {isExecutive ? (
+          <button
+            type="button"
+            onClick={() => {
+              onTabChange('expenses');
+              setIsDrawerOpen(false);
+            }}
+            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all cursor-pointer ${
+              activeTab === 'expenses'
+                ? 'text-white font-bold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FileSpreadsheet className={`w-5 h-5 ${activeTab === 'expenses' ? 'text-emerald-400' : 'text-slate-400'}`} />
+            <span className="text-[10px] mt-0.5 tracking-tight">Gerencial</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              onTabChange('calendar');
+              setIsDrawerOpen(false);
+            }}
+            className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all cursor-pointer ${
+              activeTab === 'calendar'
+                ? 'text-white font-bold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Calendar className={`w-5 h-5 ${activeTab === 'calendar' ? 'text-amber-400' : 'text-slate-400'}`} />
+            <span className="text-[10px] mt-0.5 tracking-tight">Calendario</span>
+          </button>
+        )}
 
         {/* Tab 4: Feed & Novedades */}
         <button

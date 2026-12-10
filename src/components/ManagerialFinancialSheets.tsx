@@ -27,7 +27,10 @@ import {
   Filter,
   FileText,
   Save,
-  Loader2
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Users
 } from 'lucide-react';
 import {
   calculateManagerialMetrics,
@@ -255,6 +258,12 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
   const [bankSearch, setBankSearch] = useState('');
 
   const [profitabilitySearch, setProfitabilitySearch] = useState('');
+  const [expandedProfitabilityClients, setExpandedProfitabilityClients] = useState<Record<string, boolean>>({});
+  const [showUnassignedPool, setShowUnassignedPool] = useState(false);
+
+  const toggleProfitabilityClient = (key: string) => {
+    setExpandedProfitabilityClients((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   // Modals & UI States
   const [copied, setCopied] = useState(false);
@@ -292,7 +301,14 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
   );
   const {
     profitability,
+    unassignedEmployees,
+    isSacMonth,
     totalIncome,
+    totalSacReceipt,
+    totalSacExtra,
+    totalSacCost,
+    paidSacCount,
+    pendingSacCount,
     totalDirectCosts,
     totalFixedExpenses,
     totalBankExpenses,
@@ -517,6 +533,12 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
       item.advance = adv;
     } else if (field === 'status') {
       item.status = value as 'PAGO' | 'PENDIENTE';
+    } else if (field === 'sacAmount') {
+      item.sacAmount = Math.max(0, parseFloat(String(value)) || 0);
+    } else if (field === 'sacExtraAmount') {
+      item.sacExtraAmount = Math.max(0, parseFloat(String(value)) || 0);
+    } else if (field === 'sacStatus') {
+      item.sacStatus = value as 'PAGADO' | 'PENDIENTE';
     }
 
     item.updatedAt = Date.now();
@@ -524,6 +546,8 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
     updateAndSaveData({ ...sheetsData, salaries: updatedSalaries });
     if (field === 'status' && onNotify) {
       onNotify(`Sueldo de "${item.fullName || 'colaborador'}" marcado como ${value}. Pendientes de pago sincronizados.`);
+    } else if (field === 'sacStatus' && onNotify) {
+      onNotify(`Aguinaldo (SAC) de "${item.fullName || 'colaborador'}" marcado como ${value}.`);
     }
   };
 
@@ -841,11 +865,12 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
   // 5. RENTABILIDAD POR CLIENTE
   // -------------------------------------------------------------
   const filteredProfitability = useMemo(() => {
+    const q = profitabilitySearch.trim().toLowerCase();
+    if (!q) return profitability;
     return profitability.filter((p) => {
-      if (profitabilitySearch.trim()) {
-        return p.clientName.toLowerCase().includes(profitabilitySearch.toLowerCase());
-      }
-      return true;
+      if (p.clientName.toLowerCase().includes(q)) return true;
+      if ((p.assignedEmployeeNames || []).some((name) => name.toLowerCase().includes(q))) return true;
+      return false;
     });
   }, [profitability, profitabilitySearch]);
 
@@ -1109,7 +1134,7 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
         >
           <div className="flex items-center justify-between text-slate-400 mb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-              Costos Directos (Sueldos Netos)
+              {isSacMonth ? 'Costos Directos (Sueldos + SAC)' : 'Costos Directos (Sueldos Netos)'}
             </span>
             <div className="p-1.5 rounded-lg bg-amber-950/60 text-amber-400 border border-amber-800/40">
               <UserCheck className="w-4 h-4" />
@@ -1141,6 +1166,14 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                 <span className="text-amber-400/80">fx: Suma Recibo + X</span>
               )}
             </div>
+            {isSacMonth && (
+              <div className="flex items-center justify-between text-teal-300 pt-0.5 border-t border-teal-900/40 mt-0.5">
+                <span className="font-semibold">Aguinaldo / SAC (Recibo + X):</span>
+                <span className="font-bold">
+                  {formatCurrencyARS(totalSacCost)} ({paidSacCount} pag. / {pendingSacCount} pend.)
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1680,6 +1713,22 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Registra el monto en blanco en <strong>Recibo ($)</strong> y lo que cobra por fuera del bono en <strong>X ($)</strong>. Ambas columnas se suman automáticamente para obtener el <strong>Sueldo Neto ($)</strong> y restar anticipos.
                 </p>
+                {isSacMonth && (
+                  <div className="mt-2 inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-xl bg-teal-950/60 border border-teal-500/40 text-[11px] text-teal-200">
+                    <span className="font-black uppercase text-teal-300">Mes de Aguinaldo (SAC Habilitado):</span>
+                    <span>
+                      Total SAC: <strong className="font-mono text-white">{formatCurrencyARS(totalSacCost)}</strong>
+                    </span>
+                    <span className="text-slate-400">·</span>
+                    <span>
+                      SAC: <strong className="font-mono text-teal-300">{formatCurrencyARS(totalSacReceipt)}</strong> + X:{' '}
+                      <strong className="font-mono text-fuchsia-300">{formatCurrencyARS(totalSacExtra)}</strong>
+                    </span>
+                    <span className="text-slate-400">·</span>
+                    <span className="text-emerald-300 font-semibold">{paidSacCount} PAGADO</span>
+                    <span className="text-amber-300 font-semibold">{pendingSacCount} PENDIENTE</span>
+                  </div>
+                )}
               </div>
 
               {/* Action Buttons */}
@@ -1811,6 +1860,22 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                       <span className="text-[9px] text-emerald-400 font-normal font-mono">fx: Neto - Ant.</span>
                     </th>
                     <th className="py-2.5 px-3 text-center min-w-[100px]">Estado</th>
+                    {isSacMonth && (
+                      <>
+                        <th className="py-2.5 px-3 text-right min-w-[125px] border-l border-teal-700/50 bg-teal-950/20">
+                          <span className="block text-teal-300">SAC ($)</span>
+                          <span className="text-[9px] text-teal-400 font-normal">Aguinaldo Recibo</span>
+                        </th>
+                        <th className="py-2.5 px-3 text-right min-w-[120px] bg-fuchsia-950/15">
+                          <span className="block text-fuchsia-300">X ($)</span>
+                          <span className="text-[9px] text-fuchsia-400 font-normal">Aguinaldo X</span>
+                        </th>
+                        <th className="py-2.5 px-3 text-center min-w-[115px] bg-teal-950/20">
+                          <span className="block text-teal-200">Estado SAC</span>
+                          <span className="text-[9px] text-slate-400 font-normal">Pagado / Pend.</span>
+                        </th>
+                      </>
+                    )}
                     <th className="py-2.5 px-2 text-center w-10"></th>
                   </tr>
                 </thead>
@@ -1939,6 +2004,63 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                           </button>
                         </td>
 
+                        {/* Aguinaldo / SAC (SÓLO JUNIO Y DICIEMBRE) */}
+                        {isSacMonth && (
+                          <>
+                            <td className="py-2 px-3 text-right border-l border-teal-800/40 bg-teal-950/10">
+                              <div className="relative">
+                                <span className="absolute left-2 top-1 text-teal-400/70 text-xs">$</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="1000"
+                                  disabled={isReadOnly}
+                                  value={sal.sacAmount ?? 0}
+                                  onChange={(e) => handleSalaryFieldChange(originalIdx, 'sacAmount', e.target.value)}
+                                  className="w-full bg-[#161c28] border border-teal-800/50 focus:border-teal-400 rounded-lg pl-5 pr-2 py-1 text-xs text-teal-200 text-right font-semibold focus:outline-none transition-colors"
+                                  title="Monto de Aguinaldo (SAC) en recibo"
+                                />
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-right bg-fuchsia-950/10">
+                              <div className="relative">
+                                <span className="absolute left-2 top-1 text-fuchsia-400/70 text-xs">$</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="1000"
+                                  disabled={isReadOnly}
+                                  value={sal.sacExtraAmount ?? 0}
+                                  onChange={(e) => handleSalaryFieldChange(originalIdx, 'sacExtraAmount', e.target.value)}
+                                  className="w-full bg-[#161c28] border border-fuchsia-800/50 focus:border-fuchsia-400 rounded-lg pl-5 pr-2 py-1 text-xs text-fuchsia-200 text-right font-semibold focus:outline-none transition-colors"
+                                  title="Monto de Aguinaldo en X (fuera de bono)"
+                                />
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-center bg-teal-950/10">
+                              <button
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() =>
+                                  handleSalaryFieldChange(
+                                    originalIdx,
+                                    'sacStatus',
+                                    sal.sacStatus === 'PAGADO' ? 'PENDIENTE' : 'PAGADO'
+                                  )
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-transform active:scale-95 ${
+                                  sal.sacStatus === 'PAGADO'
+                                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-600'
+                                    : 'bg-amber-950 text-amber-300 border border-amber-700'
+                                }`}
+                                title="Clic para alternar estado del Aguinaldo (SAC) entre PAGADO y PENDIENTE"
+                              >
+                                {sal.sacStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'}
+                              </button>
+                            </td>
+                          </>
+                        )}
+
                         {/* Save & Delete Row */}
                         <td className="py-2 px-2 text-center">
                           <div className="flex items-center justify-center gap-1">
@@ -2011,7 +2133,26 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                         )
                       )}
                     </td>
-                    <td colSpan={2}></td>
+                    <td></td>
+                    {isSacMonth && (
+                      <>
+                        <td className="py-3 px-3 text-right text-teal-300 border-l border-teal-800/50 bg-teal-950/15">
+                          {formatCurrencyARS(
+                            filteredSalaries.reduce((acc, s) => acc + Math.max(0, Number(s.sacAmount) || 0), 0)
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right text-fuchsia-300 bg-fuchsia-950/15">
+                          {formatCurrencyARS(
+                            filteredSalaries.reduce((acc, s) => acc + Math.max(0, Number(s.sacExtraAmount) || 0), 0)
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-center text-[10px] font-sans text-teal-200 bg-teal-950/15">
+                          {filteredSalaries.filter((s) => s.sacStatus === 'PAGADO').length} pag. /{' '}
+                          {filteredSalaries.filter((s) => s.sacStatus !== 'PAGADO').length} pend.
+                        </td>
+                      </>
+                    )}
+                    <td></td>
                   </tr>
                 </tfoot>
               </table>
@@ -2684,6 +2825,37 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
+                  type="button"
+                  onClick={() => {
+                    const anyCollapsed = filteredProfitability.some(
+                      (item) => (item.assignedEmployeesCount || 0) > 0 && !expandedProfitabilityClients[item.clientId || item.clientName]
+                    );
+                    if (anyCollapsed) {
+                      const next: Record<string, boolean> = {};
+                      filteredProfitability.forEach((item) => {
+                        if ((item.assignedEmployeesCount || 0) > 0) {
+                          next[item.clientId || item.clientName] = true;
+                        }
+                      });
+                      setExpandedProfitabilityClients(next);
+                    } else {
+                      setExpandedProfitabilityClients({});
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-950/70 hover:bg-blue-900/70 text-blue-200 font-bold text-xs border border-blue-700/60 shadow transition-all cursor-pointer active:scale-95"
+                  title="Expandir o contraer el detalle completo de vigiladores asignados en todos los clientes"
+                >
+                  <Users className="w-3.5 h-3.5 text-blue-300" />
+                  <span>
+                    {filteredProfitability.some(
+                      (item) => (item.assignedEmployeesCount || 0) > 0 && !expandedProfitabilityClients[item.clientId || item.clientName]
+                    )
+                      ? 'Mostrar Todos los Vigiladores'
+                      : 'Contraer Vigiladores'}
+                  </span>
+                </button>
+
+                <button
                   onClick={() => exportProfitabilityToCSV(filteredProfitability, currentPeriod)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1b2333] hover:bg-[#242f45] text-slate-200 font-bold text-xs border border-[#2e3b54] shadow transition-all cursor-pointer active:scale-95"
                 >
@@ -2707,7 +2879,7 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                 <Search className="w-3.5 h-3.5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Buscar cliente en el análisis de rentabilidad..."
+                  placeholder="Buscar cliente o vigilador asignado en el análisis de rentabilidad..."
                   value={profitabilitySearch}
                   onChange={(e) => setProfitabilitySearch(e.target.value)}
                   className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
@@ -2720,12 +2892,14 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-[#161b26] border-b border-[#252c3e] text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
-                    <th className="py-2.5 px-3 min-w-[200px]">Cliente / Servicio</th>
-                    <th className="py-2.5 px-3 min-w-[170px] text-center">Colaboradores Asignados</th>
+                    <th className="py-2.5 px-3 min-w-[210px]">Cliente / Servicio</th>
+                    <th className="py-2.5 px-3 min-w-[260px]">Vigiladores Asignados (Clic para ver detalle)</th>
                     <th className="py-2.5 px-3 text-right min-w-[130px]">Facturación Neta</th>
                     <th className="py-2.5 px-3 text-right min-w-[140px]">
                       <span className="block text-amber-300">Costo Directo Real</span>
-                      <span className="text-[9px] text-amber-400 font-normal">fx: Sueldos Asignados</span>
+                      <span className="text-[9px] text-amber-400 font-normal">
+                        {isSacMonth ? 'fx: Sueldos + SAC' : 'fx: Sueldos Asignados'}
+                      </span>
                     </th>
                     <th className="py-2.5 px-3 text-right min-w-[135px]">
                       <span className="block text-blue-300">Margen Bruto Real</span>
@@ -2739,55 +2913,172 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1e2433] font-mono">
-                  {filteredProfitability.map((item) => (
-                    <tr key={item.clientName} className="hover:bg-[#161b26]/70 transition-colors">
-                      <td className="py-2.5 px-3 font-sans font-bold text-white">
-                        {item.clientName}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-sans">
-                        {item.assignedEmployeesCount && item.assignedEmployeesCount > 0 ? (
-                          <div className="inline-flex flex-col items-center">
-                            <span className="px-2 py-0.5 rounded-full bg-blue-950/70 border border-blue-800/60 text-blue-300 text-[10px] font-bold">
-                              👤 {item.assignedEmployeesCount} vigilador{item.assignedEmployeesCount === 1 ? '' : 'es'}
-                            </span>
-                            {item.assignedEmployeeNames && item.assignedEmployeeNames.length > 0 && (
-                              <span className="text-[9px] text-slate-400 truncate max-w-[160px] mt-0.5" title={item.assignedEmployeeNames.join(', ')}>
-                                {item.assignedEmployeeNames.join(', ')}
-                              </span>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-slate-500 italic">
-                            Sin vigilador asignado
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-slate-200">
-                        {formatCurrencyARS(item.netBilling)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-amber-300 font-semibold">
-                        {formatCurrencyARS(item.directCost)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-blue-300 font-semibold">
-                        <span>{formatCurrencyARS(item.grossMargin)}</span>
-                        <span className="block text-[10px] text-blue-400/80">({item.grossMarginPercent ?? 0}%)</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-slate-400">
-                        {formatCurrencyARS(item.allocatedFixedCost || 0)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-bold">
-                        <span
-                          className={`px-2 py-0.5 rounded ${
-                            item.netMargin >= 0
-                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/60'
-                              : 'bg-red-950 text-red-300 border border-red-800/60'
+                  {filteredProfitability.map((item) => {
+                    const rowKey = item.clientId || item.clientName;
+                    const assignedList = item.assignedEmployees || [];
+                    const hasGuards = assignedList.length > 0;
+                    const isExpanded = Boolean(expandedProfitabilityClients[rowKey]);
+                    return (
+                      <React.Fragment key={rowKey}>
+                        <tr
+                          onClick={() => hasGuards && toggleProfitabilityClient(rowKey)}
+                          className={`hover:bg-[#161b26]/80 transition-colors ${hasGuards ? 'cursor-pointer' : ''} ${
+                            isExpanded ? 'bg-[#172033]/70' : ''
                           }`}
                         >
-                          {formatCurrencyARS(item.netMargin)} ({item.netMarginPercent}%)
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                          <td className="py-2.5 px-3 font-sans font-bold text-white">
+                            <div className="flex items-center gap-2">
+                              {hasGuards && (
+                                <span className="text-blue-400 shrink-0">
+                                  {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                </span>
+                              )}
+                              <span>{item.clientName}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 font-sans">
+                            {hasGuards ? (
+                              <div className="space-y-1.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleProfitabilityClient(rowKey);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-950/80 hover:bg-blue-900/80 border border-blue-700/70 text-blue-200 text-[10px] font-bold transition cursor-pointer"
+                                >
+                                  <span>👤 {assignedList.length} vigilador{assignedList.length === 1 ? '' : 'es'}</span>
+                                  <span className="text-blue-400">· {isExpanded ? 'Ocultar ▲' : 'Ver detalle ▼'}</span>
+                                </button>
+                                <div className="flex flex-wrap gap-1">
+                                  {assignedList.map((emp) => (
+                                    <span
+                                      key={emp.id}
+                                      className="px-1.5 py-0.5 rounded bg-[#182032] border border-[#293550] text-[10px] text-slate-200 font-medium"
+                                      title={`${emp.fullName} · Costo: ${formatCurrencyARS(emp.totalCost)}`}
+                                    >
+                                      {emp.fullName}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-[10px] text-slate-500 italic">
+                                Sin vigilador asignado
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-slate-200">
+                            {formatCurrencyARS(item.netBilling)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-amber-300 font-semibold">
+                            {formatCurrencyARS(item.directCost)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-blue-300 font-semibold">
+                            <span>{formatCurrencyARS(item.grossMargin)}</span>
+                            <span className="block text-[10px] text-blue-400/80">({item.grossMarginPercent ?? 0}%)</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-slate-400">
+                            {formatCurrencyARS(item.allocatedFixedCost || 0)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-bold">
+                            <span
+                              className={`px-2 py-0.5 rounded ${
+                                item.netMargin >= 0
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-800/60'
+                                  : 'bg-red-950 text-red-300 border border-red-800/60'
+                              }`}
+                            >
+                              {formatCurrencyARS(item.netMargin)} ({item.netMarginPercent}%)
+                            </span>
+                          </td>
+                        </tr>
+
+                        {/* Detalle desplegable de vigiladores asignados al cliente */}
+                        {isExpanded && hasGuards && (
+                          <tr className="bg-[#0c111b]">
+                            <td colSpan={7} className="p-3 border-l-2 border-blue-500/70">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                  <span className="text-[11px] font-bold text-blue-300 font-sans uppercase tracking-wider flex items-center gap-1.5">
+                                    <Users className="w-3.5 h-3.5" />
+                                    Vigiladores asignados a {item.clientName} ({assignedList.length})
+                                  </span>
+                                  <span className="text-[11px] font-mono text-amber-300 font-bold">
+                                    Costo Directo Total: {formatCurrencyARS(item.directCost)}
+                                  </span>
+                                </div>
+                                <div className="overflow-x-auto rounded-xl border border-[#222c40] bg-[#101624]">
+                                  <table className="w-full text-left text-[11px] border-collapse">
+                                    <thead>
+                                      <tr className="bg-[#151c2c] border-b border-[#232e46] text-slate-400 uppercase text-[9px] font-sans">
+                                        <th className="py-1.5 px-2.5 text-center w-8">#</th>
+                                        <th className="py-1.5 px-2.5">Apellido y Nombre</th>
+                                        <th className="py-1.5 px-2.5">Objetivo / Función</th>
+                                        <th className="py-1.5 px-2.5 text-right text-sky-300">Recibo ($)</th>
+                                        <th className="py-1.5 px-2.5 text-right text-purple-300">X ($)</th>
+                                        <th className="py-1.5 px-2.5 text-right text-emerald-300">Sueldo Neto</th>
+                                        {isSacMonth && (
+                                          <>
+                                            <th className="py-1.5 px-2.5 text-right text-teal-300">SAC ($)</th>
+                                            <th className="py-1.5 px-2.5 text-right text-fuchsia-300">X SAC ($)</th>
+                                            <th className="py-1.5 px-2.5 text-center text-teal-200">Est. SAC</th>
+                                          </>
+                                        )}
+                                        <th className="py-1.5 px-2.5 text-right text-amber-300">Costo Total</th>
+                                        <th className="py-1.5 px-2.5 text-center">Estado Sueldo</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[#1b2335]">
+                                      {assignedList.map((emp, eIdx) => (
+                                        <tr key={emp.id} className="hover:bg-[#161e2f]">
+                                          <td className="py-1.5 px-2.5 text-center text-slate-500">{eIdx + 1}</td>
+                                          <td className="py-1.5 px-2.5 font-sans font-bold text-white">{emp.fullName}</td>
+                                          <td className="py-1.5 px-2.5 font-sans text-slate-300">{emp.objectiveOrRole || '-'}</td>
+                                          <td className="py-1.5 px-2.5 text-right text-sky-200">{formatCurrencyARS(emp.receiptAmount)}</td>
+                                          <td className="py-1.5 px-2.5 text-right text-purple-200">{formatCurrencyARS(emp.extraAmount)}</td>
+                                          <td className="py-1.5 px-2.5 text-right text-emerald-300 font-semibold">{formatCurrencyARS(emp.netSalary)}</td>
+                                          {isSacMonth && (
+                                            <>
+                                              <td className="py-1.5 px-2.5 text-right text-teal-200">{formatCurrencyARS(emp.sacAmount)}</td>
+                                              <td className="py-1.5 px-2.5 text-right text-fuchsia-200">{formatCurrencyARS(emp.sacExtraAmount)}</td>
+                                              <td className="py-1.5 px-2.5 text-center">
+                                                <span
+                                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                                    emp.sacStatus === 'PAGADO'
+                                                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                                                      : 'bg-amber-950 text-amber-300 border border-amber-700'
+                                                  }`}
+                                                >
+                                                  {emp.sacStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'}
+                                                </span>
+                                              </td>
+                                            </>
+                                          )}
+                                          <td className="py-1.5 px-2.5 text-right text-amber-300 font-bold">{formatCurrencyARS(emp.totalCost)}</td>
+                                          <td className="py-1.5 px-2.5 text-center">
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                                emp.status === 'PAGO'
+                                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
+                                                  : 'bg-amber-950 text-amber-300 border border-amber-700'
+                                              }`}
+                                            >
+                                              {emp.status}
+                                            </span>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
 
                 <tfoot>
@@ -2795,8 +3086,8 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                     <td className="py-3 px-3 text-white uppercase font-sans">
                       TOTALES CONSOLIDADOS ({filteredProfitability.length})
                     </td>
-                    <td className="py-3 px-3 text-center text-slate-400 font-sans text-[11px]">
-                      {filteredProfitability.reduce((a, b) => a + (b.assignedEmployeesCount || 0), 0)} asignados
+                    <td className="py-3 px-3 text-slate-300 font-sans text-[11px]">
+                      {filteredProfitability.reduce((a, b) => a + (b.assignedEmployeesCount || 0), 0)} vigiladores asignados a clientes
                     </td>
                     <td className="py-3 px-3 text-right text-slate-200">
                       {formatCurrencyARS(filteredProfitability.reduce((a, b) => a + b.netBilling, 0))}
@@ -2817,6 +3108,47 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                 </tfoot>
               </table>
             </div>
+
+            {/* Personal en Base General / Supervisión / Sin cliente específico */}
+            {unassignedEmployees && unassignedEmployees.length > 0 && (
+              <div className="mt-4 rounded-xl border border-[#26324a] bg-[#0e131e] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowUnassignedPool((prev) => !prev)}
+                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs hover:bg-[#141b2a] transition cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 text-slate-200 font-bold">
+                    <Users className="w-4 h-4 text-amber-400" />
+                    <span>
+                      Personal de Base General / Supervisión / Sin Cliente Asignado ({unassignedEmployees.length})
+                    </span>
+                    <span className="text-[10px] font-normal text-slate-400">
+                      (Prorrateado en Fijos / Indirectos)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-amber-300 font-bold">
+                    <span>
+                      {formatCurrencyARS(unassignedEmployees.reduce((acc, e) => acc + e.totalCost, 0))}
+                    </span>
+                    {showUnassignedPool ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </div>
+                </button>
+                {showUnassignedPool && (
+                  <div className="p-3 border-t border-[#20293d] flex flex-wrap gap-1.5">
+                    {unassignedEmployees.map((emp) => (
+                      <span
+                        key={emp.id}
+                        className="px-2 py-1 rounded-lg bg-[#161e2e] border border-[#28354e] text-[11px] text-slate-200"
+                      >
+                        <strong className="text-white">{emp.fullName}</strong>
+                        {emp.objectiveOrRole ? ` · ${emp.objectiveOrRole}` : ''} ·{' '}
+                        <span className="font-mono text-amber-300">{formatCurrencyARS(emp.totalCost)}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

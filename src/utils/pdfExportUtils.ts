@@ -7,7 +7,8 @@ import {
   FixedExpenseItem,
   BankExpenseItem,
   ClientProfitabilityItem,
-  parseFlexibleHours
+  parseFlexibleHours,
+  isSacPeriod,
 } from '../data/managerialSheetsData';
 import { calculateDaysRemaining, formatCurrencyARS, formatDateLocale } from './dateUtils';
 
@@ -374,18 +375,21 @@ export function exportSalariesToPDF(
   fileName = `INVICT_Planilla_Sueldos_${period}.pdf`
 ) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const showSac = isSacPeriod(period);
   const totalRecibo = salaries.reduce((acc, s) => acc + (s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary), 0);
   const totalExtra = salaries.reduce((acc, s) => acc + (s.extraAmount || 0), 0);
   const totalNet = totalRecibo + totalExtra;
   const totalAdv = salaries.reduce((acc, s) => acc + s.advance, 0);
   const totalCobrado = Math.max(0, totalNet - totalAdv);
+  const totalSac = showSac ? salaries.reduce((acc, s) => acc + Math.max(0, Number(s.sacAmount) || 0), 0) : 0;
+  const totalSacExtra = showSac ? salaries.reduce((acc, s) => acc + Math.max(0, Number(s.sacExtraAmount) || 0), 0) : 0;
 
   const tableRows: any[] = salaries.map((s) => {
     const recAmt = s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary;
     const extAmt = s.extraAmount !== undefined ? s.extraAmount : 0;
     const netSueldo = recAmt + extAmt;
     const netoCobrado = Math.max(0, netSueldo - s.advance);
-    return [
+    const row: any[] = [
       s.index,
       s.fullName,
       s.objectiveOrRole,
@@ -396,9 +400,17 @@ export function exportSalariesToPDF(
       formatCurrencyARS(netoCobrado),
       s.status,
     ];
+    if (showSac) {
+      row.push(
+        formatCurrencyARS(Math.max(0, Number(s.sacAmount) || 0)),
+        formatCurrencyARS(Math.max(0, Number(s.sacExtraAmount) || 0)),
+        s.sacStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'
+      );
+    }
+    return row;
   });
 
-  tableRows.push([
+  const totalsRow: any[] = [
     '',
     'TOTALES CONSOLIDADOS',
     '',
@@ -408,7 +420,11 @@ export function exportSalariesToPDF(
     formatCurrencyARS(totalAdv),
     formatCurrencyARS(totalCobrado),
     '',
-  ]);
+  ];
+  if (showSac) {
+    totalsRow.push(formatCurrencyARS(totalSac), formatCurrencyARS(totalSacExtra), '');
+  }
+  tableRows.push(totalsRow);
 
   autoTable(doc, {
     startY: 38,
@@ -422,36 +438,52 @@ export function exportSalariesToPDF(
       'Anticipo ($)',
       'Neto Cobrado ($)',
       'Estado',
+      ...(showSac ? ['SAC ($)', 'X SAC ($)', 'Estado SAC'] : []),
     ]],
     body: tableRows,
     theme: 'grid',
     headStyles: {
       fillColor: BRAND_RED,
       textColor: [255, 255, 255],
-      fontSize: 8,
+      fontSize: showSac ? 7 : 8,
       fontStyle: 'bold',
       halign: 'center',
     },
-    bodyStyles: { fontSize: 7.5, textColor: [30, 41, 59] },
+    bodyStyles: { fontSize: showSac ? 6.5 : 7.5, textColor: [30, 41, 59] },
     alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: {
-      0: { cellWidth: 8, halign: 'center' },
-      1: { cellWidth: 46, fontStyle: 'bold' },
-      2: { cellWidth: 54 },
-      3: { cellWidth: 28, halign: 'right' },
-      4: { cellWidth: 28, halign: 'right' },
-      5: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
-      6: { cellWidth: 26, halign: 'right' },
-      7: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
-      8: { cellWidth: 20, halign: 'center' },
-    },
-    margin: { bottom: 18, left: 14, right: 14 },
+    columnStyles: showSac
+      ? {
+          0: { cellWidth: 7, halign: 'center' },
+          1: { cellWidth: 38, fontStyle: 'bold' },
+          2: { cellWidth: 38 },
+          3: { cellWidth: 22, halign: 'right' },
+          4: { cellWidth: 20, halign: 'right' },
+          5: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 20, halign: 'right' },
+          7: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
+          8: { cellWidth: 16, halign: 'center' },
+          9: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+          10: { cellWidth: 20, halign: 'right' },
+          11: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+        }
+      : {
+          0: { cellWidth: 8, halign: 'center' },
+          1: { cellWidth: 46, fontStyle: 'bold' },
+          2: { cellWidth: 54 },
+          3: { cellWidth: 28, halign: 'right' },
+          4: { cellWidth: 28, halign: 'right' },
+          5: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 26, halign: 'right' },
+          7: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+          8: { cellWidth: 20, halign: 'center' },
+        },
+    margin: { bottom: 18, left: 10, right: 10 },
   });
 
   addWatermarkAndHeader(
     doc,
-    `Planilla Gerencial: Sueldos Personal de Vigilancia (${period})`,
-    `Nómina operativa, sueldos netos, deducciones de anticipos y saldos a liquidar · Total Neto Nómina: ${formatCurrencyARS(totalNet)}`
+    `Planilla Gerencial: Sueldos Personal de Vigilancia (${period})${showSac ? ' + Aguinaldo (SAC)' : ''}`,
+    `Total Neto Nómina: ${formatCurrencyARS(totalNet)}${showSac ? ` · Total SAC (Recibo + X): ${formatCurrencyARS(totalSac + totalSacExtra)}` : ''}`
   );
 
   doc.save(fileName);
@@ -598,6 +630,9 @@ export function exportProfitabilityToPDF(
   const tableRows: any[] = profitability.map((p, idx) => [
     idx + 1,
     p.clientName,
+    (p.assignedEmployeeNames && p.assignedEmployeeNames.length > 0)
+      ? `(${p.assignedEmployeeNames.length}) ${p.assignedEmployeeNames.join(', ')}`
+      : 'Sin asignar',
     formatCurrencyARS(p.netBilling),
     formatCurrencyARS(p.directCost),
     formatCurrencyARS(p.grossMargin),
@@ -608,6 +643,7 @@ export function exportProfitabilityToPDF(
   tableRows.push([
     '',
     'TOTALES CONSOLIDADOS',
+    `${profitability.reduce((a, b) => a + (b.assignedEmployeesCount || 0), 0)} asignados`,
     formatCurrencyARS(totFact),
     formatCurrencyARS(totDirect),
     formatCurrencyARS(totBruto),
@@ -617,28 +653,29 @@ export function exportProfitabilityToPDF(
 
   autoTable(doc, {
     startY: 38,
-    head: [['#', 'Cliente', 'Facturación Neta', 'Costo Directo', 'Margen Bruto', 'Margen Neto', '% Margen']],
+    head: [['#', 'Cliente', 'Vigiladores Asignados', 'Facturación Neta', 'Costo Directo', 'Margen Bruto', 'Margen Neto', '% Margen']],
     body: tableRows,
     theme: 'grid',
     headStyles: {
       fillColor: BRAND_RED,
       textColor: [255, 255, 255],
-      fontSize: 8,
+      fontSize: 7.5,
       fontStyle: 'bold',
       halign: 'center',
     },
-    bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+    bodyStyles: { fontSize: 7, textColor: [30, 41, 59] },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: {
       0: { cellWidth: 8, halign: 'center' },
-      1: { cellWidth: 55, fontStyle: 'bold' },
-      2: { cellWidth: 38, halign: 'right' },
-      3: { cellWidth: 38, halign: 'right' },
-      4: { cellWidth: 38, halign: 'right' },
-      5: { cellWidth: 38, halign: 'right', fontStyle: 'bold' },
-      6: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+      1: { cellWidth: 44, fontStyle: 'bold' },
+      2: { cellWidth: 74 },
+      3: { cellWidth: 30, halign: 'right' },
+      4: { cellWidth: 30, halign: 'right' },
+      5: { cellWidth: 30, halign: 'right' },
+      6: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+      7: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
     },
-    margin: { bottom: 18, left: 14, right: 14 },
+    margin: { bottom: 18, left: 12, right: 12 },
   });
 
   addWatermarkAndHeader(

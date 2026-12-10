@@ -460,8 +460,8 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
         </div>
       )}
 
-      {/* 4 Main Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* 3 Main Executive KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {/* KPI 1 */}
         <div className="p-5 bg-[#121620] border border-[#22293b] rounded-2xl shadow">
           <div className="flex items-center justify-between text-slate-400 mb-2">
@@ -524,34 +524,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
           </div>
         </div>
 
-        {/* KPI 3 */}
-        <div className="p-5 bg-[#121620] border border-[#22293b] rounded-2xl shadow">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
-            <span className="text-xs font-bold uppercase tracking-wider">Control de Gastos de Oficina</span>
-            <div className="p-2 rounded-xl bg-blue-950/50 border border-blue-800/50 text-blue-400">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black font-mono text-white tabular-nums">
-              {formatCurrencyARS(totalExpenseAmount)}
-            </span>
-          </div>
-          <div className="w-full bg-[#1b2232] h-2 rounded-full mt-3 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                budgetUtilization > 90 ? 'bg-red-500' : 'bg-blue-500'
-              }`}
-              style={{ width: `${Math.min(budgetUtilization, 100)}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2 font-mono">
-            <span>Presupuesto $3.2M</span>
-            <span>{budgetUtilization}% utilizado</span>
-          </div>
-        </div>
-
-        {/* KPI 4: Sector Supervisión */}
+        {/* KPI 3: Sector Supervisión */}
         <div className="p-5 bg-[#121620] border border-[#22293b] rounded-2xl shadow">
           <div className="flex items-center justify-between text-slate-400 mb-2">
             <span className="text-xs font-bold uppercase tracking-wider text-amber-400">Sector Supervisión</span>

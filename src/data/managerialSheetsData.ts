@@ -43,7 +43,22 @@ export interface EmployeeSalaryItem {
   advance: number;
   receipt?: string;
   status: 'PAGO' | 'PENDIENTE';
+  // Aguinaldo (SAC): solo visible y computable en JUNIO (-06) y DICIEMBRE (-12)
+  sacAmount?: number;
+  sacExtraAmount?: number;
+  sacStatus?: 'PAGADO' | 'PENDIENTE';
   updatedAt?: number;
+}
+
+/**
+ * Determina si el período (YYYY-MM) corresponde a un mes de pago de Aguinaldo (SAC):
+ * exclusivamente JUNIO (-06) y DICIEMBRE (-12).
+ */
+export function isSacPeriod(period: string | undefined | null): boolean {
+  if (!period || typeof period !== 'string') return false;
+  const parts = period.trim().split('-');
+  if (parts.length < 2) return false;
+  return parts[1] === '06' || parts[1] === '12';
 }
 
 /**
@@ -141,6 +156,21 @@ export function parseFlexibleHours(rawInput: string | number | undefined): {
   };
 }
 
+export interface AssignedEmployeeDetail {
+  id: string;
+  fullName: string;
+  objectiveOrRole: string;
+  receiptAmount: number;
+  extraAmount: number;
+  netSalary: number;
+  sacAmount: number;
+  sacExtraAmount: number;
+  sacTotal: number;
+  totalCost: number;
+  status: 'PAGO' | 'PENDIENTE';
+  sacStatus?: 'PAGADO' | 'PENDIENTE';
+}
+
 export interface ClientProfitabilityItem {
   clientName: string;
   clientId?: string;
@@ -153,6 +183,7 @@ export interface ClientProfitabilityItem {
   netMarginPercent: number;
   assignedEmployeesCount?: number;
   assignedEmployeeNames?: string[];
+  assignedEmployees?: AssignedEmployeeDetail[];
 }
 
 export interface GeneralSummaryItem {
@@ -647,6 +678,9 @@ export function cloneManagerialSheetForNewPeriod(
         assignedClientId: remappedClientId,
         advance: 0,
         status: 'PENDIENTE',
+        sacAmount: 0,
+        sacExtraAmount: 0,
+        sacStatus: 'PENDIENTE',
         receipt: `REC-${targetPeriod.replace('-', '')}-${1000 + idx + 1}`,
         updatedAt: now,
       };
@@ -776,12 +810,7 @@ export function getManagerialMonthData(period: string = getCurrentPeriodString()
       id: `fx-${period}-${i + 1}`,
       status: 'IMPAGO',
     })),
-    bankExpenses: INITIAL_OCTOBER_DATA.bankExpenses.map((b, i) => ({
-      ...b,
-      id: `bnk-${period}-${i + 1}`,
-      amount: 0,
-      status: 'IMPAGO',
-    })),
+    bankExpenses: [],
     salaries: INITIAL_OCTOBER_DATA.salaries.map((s, i) => ({
       ...s,
       id: `sal-${period}-${i + 1}`,
@@ -858,10 +887,13 @@ export function mergeManagerialMonthData(
           } else if (rTs > lTs) {
             map.set(l.id, r);
           } else {
-            // Mismo timestamp: preservar PAGO si alguno está en PAGO
+            // Mismo timestamp: preservar PAGO/PAGADO si alguno está pagado
             const chosen = (localData.updatedAt || 0) >= (remoteData.updatedAt || 0) ? { ...l } : { ...r };
             if (l.status === 'PAGO' || r.status === 'PAGO') {
               (chosen as any).status = 'PAGO';
+            }
+            if ((l as any).sacStatus === 'PAGADO' || (r as any).sacStatus === 'PAGADO') {
+              (chosen as any).sacStatus = 'PAGADO';
             }
             map.set(l.id, chosen);
           }
@@ -870,6 +902,9 @@ export function mergeManagerialMonthData(
           const base = (localData.updatedAt || 0) > (remoteData.updatedAt || 0) ? { ...l } : { ...r };
           if (l.status === 'PAGO' || r.status === 'PAGO') {
             (base as any).status = 'PAGO';
+          }
+          if ((l as any).sacStatus === 'PAGADO' || (r as any).sacStatus === 'PAGADO') {
+            (base as any).sacStatus = 'PAGADO';
           }
           if (typeof l.advance === 'number' && typeof r.advance === 'number') {
             (base as any).advance = Math.max(l.advance, r.advance);
@@ -1058,6 +1093,9 @@ export function resetMonthDataToZero(period: string = getCurrentPeriodString()):
       netSalary: 0,
       advance: 0,
       status: 'PENDIENTE',
+      sacAmount: 0,
+      sacExtraAmount: 0,
+      sacStatus: 'PENDIENTE',
       updatedAt: now,
     })),
     clientBilling: current.clientBilling.map(c => ({
@@ -1143,6 +1181,7 @@ export function calculateClientProfitability(data: ManagerialMonthData): ClientP
   const clientBilling = data.clientBilling || [];
   const fixedExpenses = data.fixedExpenses || [];
   const bankExpenses = data.bankExpenses || [];
+  const isSacMonth = isSacPeriod(data.period);
 
   const totalBillingAll = clientBilling.reduce(
     (acc, c) => acc + (c.totalNet !== undefined ? c.totalNet : c.hourlyRate * c.totalHours),
@@ -1150,52 +1189,84 @@ export function calculateClientProfitability(data: ManagerialMonthData): ClientP
   );
 
   // Mapear colaboradores asignados por cliente
-  const clientAssignedMap = new Map<string, { employees: EmployeeSalaryItem[]; directCost: number }>();
+  const clientAssignedMap = new Map<string, { employees: AssignedEmployeeDetail[]; directCost: number }>();
   for (const c of clientBilling) {
     clientAssignedMap.set(c.id, { employees: [], directCost: 0 });
   }
 
-  const unassignedSalaries: EmployeeSalaryItem[] = [];
+  const unassignedSalaries: AssignedEmployeeDetail[] = [];
 
   for (const s of salaries) {
-    const salaryCost = (s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary) + (s.extraAmount || 0);
+    const receiptAmt = s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary;
+    const extraAmt = s.extraAmount || 0;
+    const baseSalary = receiptAmt + extraAmt;
+    const sacReceipt = isSacMonth ? Math.max(0, Number(s.sacAmount) || 0) : 0;
+    const sacExtra = isSacMonth ? Math.max(0, Number(s.sacExtraAmount) || 0) : 0;
+    const sacTotal = sacReceipt + sacExtra;
+    const salaryCost = baseSalary + sacTotal;
 
-    // 1. Coincidencia por ID de cliente asignado
-    let matchedClient = clientBilling.find(c => s.assignedClientId && c.id === s.assignedClientId);
+    const empDetail: AssignedEmployeeDetail = {
+      id: s.id,
+      fullName: s.fullName,
+      objectiveOrRole: s.objectiveOrRole || '',
+      receiptAmount: receiptAmt,
+      extraAmount: extraAmt,
+      netSalary: baseSalary,
+      sacAmount: sacReceipt,
+      sacExtraAmount: sacExtra,
+      sacTotal,
+      totalCost: salaryCost,
+      status: s.status,
+      sacStatus: s.sacStatus || 'PENDIENTE',
+    };
 
-    // 2. Coincidencia por nombre exacto de cliente asignado
-    if (!matchedClient && s.assignedClientName) {
-      const normName = s.assignedClientName.toLowerCase().trim();
-      matchedClient = clientBilling.find(
-        c => c.clientName.toLowerCase().trim() === normName || c.clientName.toLowerCase().includes(normName)
-      );
-    }
+    let matchedClient: ClientBillingItem | undefined;
 
-    // 3. Coincidencia inteligente por objetivo / función
-    if (!matchedClient && s.objectiveOrRole) {
-      const objLower = s.objectiveOrRole.toLowerCase();
-      matchedClient = clientBilling.find(c => {
-        const cLower = c.clientName.toLowerCase();
-        const cleanName = cLower.replace(/s\.a\.|de cuyo|sede central|san mart[ií]n/g, '').trim();
-        const words = cleanName.split(/\s+/).filter(w => w.length >= 4);
-        return words.some(w => objLower.includes(w));
-      });
+    if (s.assignedClientId !== 'general') {
+      // 1. Coincidencia por ID de cliente asignado
+      if (s.assignedClientId) {
+        matchedClient = clientBilling.find(c => c.id === s.assignedClientId);
+      }
+
+      // 2. Coincidencia por nombre exacto o contenido de cliente asignado
+      if (!matchedClient && s.assignedClientName) {
+        const normName = s.assignedClientName.toLowerCase().trim();
+        if (normName && !normName.includes('base general') && !normName.includes('supervisi')) {
+          matchedClient = clientBilling.find(
+            c =>
+              c.clientName.toLowerCase().trim() === normName ||
+              c.clientName.toLowerCase().trim().includes(normName) ||
+              normName.includes(c.clientName.toLowerCase().trim())
+          );
+        }
+      }
+
+      // 3. Coincidencia inteligente por objetivo / función (solo si no tenía assignedClientId)
+      if (!matchedClient && !s.assignedClientId && s.objectiveOrRole) {
+        const objLower = s.objectiveOrRole.toLowerCase();
+        matchedClient = clientBilling.find(c => {
+          const cLower = c.clientName.toLowerCase().trim();
+          const cleanName = cLower.replace(/s\.a\.|s\.r\.l\.|de cuyo|sede central|san mart[ií]n/g, '').trim();
+          const words = cleanName.split(/\s+/).filter(w => w.length >= 4);
+          return words.some(w => objLower.includes(w));
+        });
+      }
     }
 
     if (matchedClient) {
       const entry = clientAssignedMap.get(matchedClient.id);
       if (entry) {
-        entry.employees.push(s);
+        entry.employees.push(empDetail);
         entry.directCost += salaryCost;
       }
     } else {
-      unassignedSalaries.push(s);
+      unassignedSalaries.push(empDetail);
     }
   }
 
   // Costo de colaboradores generales (supervisores, base, rondas generales no asignados a un único cliente)
   const totalUnassignedSalariesCost = unassignedSalaries.reduce(
-    (acc, s) => acc + ((s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary) + (s.extraAmount || 0)),
+    (acc, s) => acc + s.totalCost,
     0
   );
 
@@ -1232,6 +1303,7 @@ export function calculateClientProfitability(data: ManagerialMonthData): ClientP
       netMarginPercent,
       assignedEmployeesCount: assignedEmployees.length,
       assignedEmployeeNames: assignedEmployees.map(e => e.fullName),
+      assignedEmployees,
     };
   });
 }
@@ -1242,6 +1314,8 @@ export function calculateManagerialMetrics(
   customData?: ManagerialMonthData
 ) {
   const data = customData || getManagerialMonthData(period);
+  const activePeriod = data.period || period;
+  const isSacMonth = isSacPeriod(activePeriod);
   const profitability = calculateClientProfitability(data);
 
   // Total Ingresos Reales (Suma exacta del Total Neto de los clientes cargados)
@@ -1250,13 +1324,33 @@ export function calculateManagerialMetrics(
     0
   );
 
-  // Total Costos Directos Reales (Suma exacta de Sueldo Neto = Recibo + X de los colaboradores cargados)
+  // Total Costos Directos Reales (Sueldo Neto = Recibo + X + Aguinaldo/SAC en Junio y Diciembre)
   const salariesList = data.salaries || [];
   const countSalaries = salariesList.length;
-  const totalDirectCosts = salariesList.reduce(
+  const totalBaseSalaries = salariesList.reduce(
     (acc, s) => acc + ((s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary) + (s.extraAmount || 0)),
     0
   );
+
+  // Desglose de Aguinaldo / SAC (solo computable en Junio y Diciembre)
+  const totalSacReceipt = isSacMonth
+    ? salariesList.reduce((acc, s) => acc + Math.max(0, Number(s.sacAmount) || 0), 0)
+    : 0;
+  const totalSacExtra = isSacMonth
+    ? salariesList.reduce((acc, s) => acc + Math.max(0, Number(s.sacExtraAmount) || 0), 0)
+    : 0;
+  const totalSacCost = totalSacReceipt + totalSacExtra;
+  const paidSacItems = isSacMonth ? salariesList.filter(s => s.sacStatus === 'PAGADO') : [];
+  const paidSacCount = paidSacItems.length;
+  const paidSacAmount = paidSacItems.reduce(
+    (acc, s) => acc + Math.max(0, Number(s.sacAmount) || 0) + Math.max(0, Number(s.sacExtraAmount) || 0),
+    0
+  );
+  const pendingSacItems = isSacMonth ? salariesList.filter(s => s.sacStatus !== 'PAGADO') : [];
+  const pendingSacCount = pendingSacItems.length;
+  const pendingSacAmount = Math.max(0, totalSacCost - paidSacAmount);
+
+  const totalDirectCosts = totalBaseSalaries + totalSacCost;
 
   // Desglose de Sueldos: Pendientes de Pago (Impagos) vs Pagados
   const unpaidSalaries = salariesList.filter(s => s.status === 'PENDIENTE');
@@ -1291,7 +1385,7 @@ export function calculateManagerialMetrics(
   // Total Gastos Bancarios Reales
   const totalBankExpenses = (data.bankExpenses || []).reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
-  // Margen Neto Global Real (Ingresos - Costos Directos - Gastos Fijos - Gastos Bancarios)
+  // Margen Neto Global Real (Ingresos - Sueldos - SAC - Gastos Fijos - Gastos Bancarios)
   const totalAllCosts = totalDirectCosts + totalFixedExpenses + totalBankExpenses;
   const globalNetMargin = totalIncome - totalAllCosts;
   const globalNetMarginPercent = totalIncome > 0 ? Math.round((globalNetMargin / totalIncome) * 100) : 0;
@@ -1316,10 +1410,20 @@ export function calculateManagerialMetrics(
   const costDistribution = [
     {
       category: 'Sueldos & Cargas Directas Guardias',
-      amount: totalDirectCosts,
-      percentage: totalExpenditure > 0 ? Math.round((totalDirectCosts / totalExpenditure) * 100) : 0,
+      amount: totalBaseSalaries,
+      percentage: totalExpenditure > 0 ? Math.round((totalBaseSalaries / totalExpenditure) * 100) : 0,
       color: '#BE2629',
     },
+    ...(isSacMonth && totalSacCost > 0
+      ? [
+          {
+            category: 'Aguinaldo / SAC (Recibo + X)',
+            amount: totalSacCost,
+            percentage: totalExpenditure > 0 ? Math.round((totalSacCost / totalExpenditure) * 100) : 0,
+            color: '#14b8a6',
+          },
+        ]
+      : []),
     ...data.fixedExpenses.map(fe => ({
       category: fe.concept,
       amount: fe.amount,
@@ -1344,10 +1448,20 @@ export function calculateManagerialMetrics(
     },
     {
       concept: 'Costos Directos (Personal de Guardia)',
-      amount: totalDirectCosts,
-      percentage: totalIncome > 0 ? Math.round((totalDirectCosts / totalIncome) * 100) : 0,
+      amount: totalBaseSalaries,
+      percentage: totalIncome > 0 ? Math.round((totalBaseSalaries / totalIncome) * 100) : 0,
       notes: `${(data.salaries || []).length} colaboradores en nómina`,
     },
+    ...(isSacMonth
+      ? [
+          {
+            concept: 'Aguinaldo / SAC (Recibo + X)',
+            amount: totalSacCost,
+            percentage: totalIncome > 0 ? Math.round((totalSacCost / totalIncome) * 100) : 0,
+            notes: `SAC: $${totalSacReceipt.toLocaleString('es-AR')} + X: $${totalSacExtra.toLocaleString('es-AR')} (${paidSacCount} pagados / ${pendingSacCount} pendientes)`,
+          },
+        ]
+      : []),
     {
       concept: 'Gastos Fijos Societarios',
       amount: totalFixedExpenses,
@@ -1368,10 +1482,50 @@ export function calculateManagerialMetrics(
     },
   ];
 
+  // Colaboradores no asignados a ningún cliente específico (para auditoría en Rentabilidad)
+  const assignedIdSet = new Set<string>();
+  profitability.forEach(p => {
+    (p.assignedEmployees || []).forEach(e => assignedIdSet.add(e.id));
+  });
+  const unassignedEmployees: AssignedEmployeeDetail[] = salariesList
+    .filter(s => !assignedIdSet.has(s.id))
+    .map(s => {
+      const receiptAmt = s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary;
+      const extraAmt = s.extraAmount || 0;
+      const baseSalary = receiptAmt + extraAmt;
+      const sacReceipt = isSacMonth ? Math.max(0, Number(s.sacAmount) || 0) : 0;
+      const sacExtra = isSacMonth ? Math.max(0, Number(s.sacExtraAmount) || 0) : 0;
+      const sacTotal = sacReceipt + sacExtra;
+      return {
+        id: s.id,
+        fullName: s.fullName,
+        objectiveOrRole: s.objectiveOrRole || '',
+        receiptAmount: receiptAmt,
+        extraAmount: extraAmt,
+        netSalary: baseSalary,
+        sacAmount: sacReceipt,
+        sacExtraAmount: sacExtra,
+        sacTotal,
+        totalCost: baseSalary + sacTotal,
+        status: s.status,
+        sacStatus: s.sacStatus || 'PENDIENTE',
+      };
+    });
+
   return {
     data,
     profitability,
+    unassignedEmployees,
+    isSacMonth,
     totalIncome,
+    totalBaseSalaries,
+    totalSacReceipt,
+    totalSacExtra,
+    totalSacCost,
+    paidSacAmount,
+    paidSacCount,
+    pendingSacAmount,
+    pendingSacCount,
     totalDirectCosts,
     countSalaries,
     unpaidSalariesAmount,
@@ -1630,22 +1784,41 @@ export function generatePlainTextTable(
   };
 
   const renderSueldos = () => {
+    const showSac = isSacPeriod(period);
     let out = `### SUELDOS PERSONAL (${period})\n`;
-    out += `| # | Apellido y Nombre | Objetivo / Función | Recibo $ | X $ | Sueldo Neto $ | Anticipo $ | Neto Cobrado $ | Estado |\n`;
-    out += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+    if (showSac) {
+      out += `| # | Apellido y Nombre | Objetivo / Función | Recibo $ | X $ | Sueldo Neto $ | Anticipo $ | Neto Cobrado $ | Estado | SAC $ | X (SAC) $ | Estado SAC |\n`;
+      out += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+    } else {
+      out += `| # | Apellido y Nombre | Objetivo / Función | Recibo $ | X $ | Sueldo Neto $ | Anticipo $ | Neto Cobrado $ | Estado |\n`;
+      out += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+    }
     data.salaries.forEach(s => {
       const recAmt = s.receiptAmount !== undefined ? s.receiptAmount : s.netSalary;
       const extAmt = s.extraAmount !== undefined ? s.extraAmount : 0;
       const netSueldo = recAmt + extAmt;
       const netCobrado = Math.max(0, netSueldo - s.advance);
-      out += `| ${s.index} | ${s.fullName} | ${s.objectiveOrRole} | ${formatARS(recAmt)} | ${formatARS(extAmt)} | ${formatARS(netSueldo)} | ${formatARS(s.advance)} | ${formatARS(netCobrado)} | ${s.status} |\n`;
+      if (showSac) {
+        const sacAmt = Number(s.sacAmount) || 0;
+        const sacExt = Number(s.sacExtraAmount) || 0;
+        const sacSt = s.sacStatus || 'PENDIENTE';
+        out += `| ${s.index} | ${s.fullName} | ${s.objectiveOrRole} | ${formatARS(recAmt)} | ${formatARS(extAmt)} | ${formatARS(netSueldo)} | ${formatARS(s.advance)} | ${formatARS(netCobrado)} | ${s.status} | ${formatARS(sacAmt)} | ${formatARS(sacExt)} | ${sacSt} |\n`;
+      } else {
+        out += `| ${s.index} | ${s.fullName} | ${s.objectiveOrRole} | ${formatARS(recAmt)} | ${formatARS(extAmt)} | ${formatARS(netSueldo)} | ${formatARS(s.advance)} | ${formatARS(netCobrado)} | ${s.status} |\n`;
+      }
     });
     const totalRecibo = data.salaries.reduce((a, b) => a + (b.receiptAmount !== undefined ? b.receiptAmount : b.netSalary), 0);
     const totalExtra = data.salaries.reduce((a, b) => a + (b.extraAmount || 0), 0);
     const totalNeto = totalRecibo + totalExtra;
     const totalAnticipos = data.salaries.reduce((a, b) => a + b.advance, 0);
     const totalCobrado = Math.max(0, totalNeto - totalAnticipos);
-    out += `| - | **TOTALES** | - | **${formatARS(totalRecibo)}** | **${formatARS(totalExtra)}** | **${formatARS(totalNeto)}** | **${formatARS(totalAnticipos)}** | **${formatARS(totalCobrado)}** | - |\n`;
+    if (showSac) {
+      const totalSac = data.salaries.reduce((a, b) => a + (Number(b.sacAmount) || 0), 0);
+      const totalSacExt = data.salaries.reduce((a, b) => a + (Number(b.sacExtraAmount) || 0), 0);
+      out += `| - | **TOTALES** | - | **${formatARS(totalRecibo)}** | **${formatARS(totalExtra)}** | **${formatARS(totalNeto)}** | **${formatARS(totalAnticipos)}** | **${formatARS(totalCobrado)}** | - | **${formatARS(totalSac)}** | **${formatARS(totalSacExt)}** | - |\n`;
+    } else {
+      out += `| - | **TOTALES** | - | **${formatARS(totalRecibo)}** | **${formatARS(totalExtra)}** | **${formatARS(totalNeto)}** | **${formatARS(totalAnticipos)}** | **${formatARS(totalCobrado)}** | - |\n`;
+    }
     return out;
   };
 

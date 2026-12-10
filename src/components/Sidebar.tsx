@@ -20,7 +20,8 @@ import {
   BarChart3,
   TrendingUp,
   Award,
-  Laptop
+  Laptop,
+  FileSpreadsheet
 } from 'lucide-react';
 import { InvictLogo } from './InvictLogo';
 
@@ -109,8 +110,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'expenses',
-      label: 'Gastos de Oficina',
-      icon: <Receipt className="w-4 h-4" />,
+      label: 'Planillas Gerenciales',
+      icon: <FileSpreadsheet className="w-4 h-4 text-emerald-400" />,
+      restrictedToGerencia: true,
+      roleRequiredLabel: 'C-Level',
     },
     {
       id: 'feed',
