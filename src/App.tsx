@@ -245,7 +245,7 @@ export default function App() {
       // ignore
     }
 
-    if (isGerencia || isSubGerencia) return 'TODOS';
+    if (isGerencia) return 'TODOS';
     return (active?.department as AreaType) || 'TODOS';
   });
   const [searchTerm, setSearchTerm] = useState('');
@@ -442,8 +442,12 @@ export default function App() {
     setAuthSession(session);
     setCurrentPersona(user);
     const isUserGerencia = user.department === 'GERENCIA' || user.profileType === 'GERENTE';
-    const isUserSubGerencia = user.department === 'SUB_GERENCIA' || user.profileType === 'SUB_GERENTE';
-    const nextArea: AreaType = (isUserGerencia || isUserSubGerencia)
+    const isUserSubGerencia =
+      user.department === 'SUB_GERENCIA' ||
+      user.profileType === 'SUB_GERENTE' ||
+      (user.role || '').toLowerCase().includes('sub geren') ||
+      (user.role || '').toLowerCase().includes('vicepresid');
+    const nextArea: AreaType = isUserGerencia
       ? 'TODOS'
       : ((user.department as AreaType) || 'TODOS');
     setSelectedArea(nextArea);
@@ -452,7 +456,10 @@ export default function App() {
     } catch {
       // ignore
     }
-    if (!(isUserGerencia || isUserSubGerencia) && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses' || activeTab === 'rate_matrix')) {
+    if (!isUserGerencia && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses')) {
+      setActiveTab('tasks');
+    }
+    if (!(isUserGerencia || isUserSubGerencia) && activeTab === 'rate_matrix') {
       setActiveTab('tasks');
     }
     logCloudModification(
@@ -1755,7 +1762,7 @@ export default function App() {
   }, [tasks, personas, isCurrentUserGerencia]);
 
   const visibleExpenses = useMemo(() => {
-    if (isCurrentUserExecutive) return expenses;
+    if (isCurrentUserGerencia) return expenses;
     const commonCategories: Expense['category'][] = [
       'Compras de Insumos',
       'Viáticos Operativos',
@@ -1769,7 +1776,7 @@ export default function App() {
       if (isGerenciaTextMatch(e.responsible)) return false;
       return true;
     });
-  }, [expenses, isCurrentUserExecutive]);
+  }, [expenses, isCurrentUserGerencia]);
 
   const visibleModifications = useMemo(() => {
     if (isCurrentUserGerencia) return cloudModifications;
@@ -1865,9 +1872,12 @@ export default function App() {
 
   const unreadMentionsCount = unreadDirectMentions.length;
 
-  // Garantizar que ningún puesto que no sea Gerencia acceda al Dashboard Gerencial, Estadísticas ni al filtro de área GERENCIA
+  // Garantizar que ningún puesto que no sea Gerencia acceda al Dashboard Gerencial, Estadísticas, Planillas Gerenciales ni al filtro GERENCIA
   useEffect(() => {
-    if (!isCurrentUserExecutive && (activeTab === 'dashboard' || activeTab === 'statistics')) {
+    if (!isCurrentUserGerencia && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses')) {
+      setActiveTab('tasks');
+    }
+    if (!isCurrentUserExecutive && activeTab === 'rate_matrix') {
       setActiveTab('tasks');
     }
     if (!isCurrentUserGerencia && selectedArea === 'GERENCIA') {
@@ -1914,7 +1924,10 @@ export default function App() {
             p.profileType === 'SUB_GERENTE' ||
             (p.role || '').toLowerCase().includes('sub geren') ||
             (p.role || '').toLowerCase().includes('vicepresid');
-          if (!(pIsGerencia || pIsSubGerencia) && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses' || activeTab === 'rate_matrix')) {
+          if (!pIsGerencia && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses')) {
+            setActiveTab('tasks');
+          }
+          if (!(pIsGerencia || pIsSubGerencia) && activeTab === 'rate_matrix') {
             setActiveTab('tasks');
           }
           storeSession({ user: p, token: 'invict-token', loginTime: new Date().toISOString() });
@@ -1958,11 +1971,16 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           onTabChange={(tab) => {
-          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses' || tab === 'rate_matrix') && !isCurrentUserExecutive) {
-            showToast('Acceso Restringido: Este panel es de uso exclusivo para Dirección General y Sub Gerencia.');
-            setActiveTab('tasks');
-            return;
-          }
+            if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses') && !isCurrentUserGerencia) {
+              showToast('Acceso Restringido: Este panel es de uso exclusivo para Gerencia General.');
+              setActiveTab('tasks');
+              return;
+            }
+            if (tab === 'rate_matrix' && !isCurrentUserExecutive) {
+              showToast('Acceso Restringido: Matriz y Aumentos es exclusivo para Gerencia y Subgerencia.');
+              setActiveTab('tasks');
+              return;
+            }
             setActiveTab(tab);
           }}
           selectedArea={selectedArea}
@@ -1971,10 +1989,10 @@ export default function App() {
           unreadMentionsCount={unreadMentionsCount}
           currentPersona={currentPersona}
           onOpenProfileModal={() => {
-            if (isCurrentUserExecutive) {
+            if (isCurrentUserGerencia) {
               setIsProfileModalOpen(true);
             } else {
-              showToast('Acceso Bloqueado: Solo Gerencia y Sub Gerencia pueden supervisar otros puestos.');
+              showToast('Acceso Bloqueado: Solo Gerencia General puede supervisar otros puestos.');
             }
           }}
           onOpenPersonnelModal={() => setIsPersonnelModalOpen(true)}
@@ -2029,7 +2047,7 @@ export default function App() {
               </div>
             )}
 
-            {activeTab === 'dashboard' && isCurrentUserExecutive ? (
+            {activeTab === 'dashboard' && isCurrentUserGerencia ? (
               <DashboardView
                 tasks={visibleTasks}
                 expenses={expenses}
@@ -2046,17 +2064,17 @@ export default function App() {
                 onResetFixedTasks={isCurrentUserGerencia ? handleResetFixedTasks : undefined}
                 onClearMonth={isCurrentUserGerencia ? handleClearMonth : undefined}
                 onExportPeriod={handleExportCurrentPeriodCSV}
-                isReadOnly={isCurrentUserSubGerencia}
-                isSubGerencia={isCurrentUserSubGerencia}
+                isReadOnly={false}
+                isSubGerencia={false}
               />
-            ) : activeTab === 'dashboard' && !isCurrentUserExecutive ? (
+            ) : activeTab === 'dashboard' && !isCurrentUserGerencia ? (
               <div className="p-8 rounded-3xl bg-[#121622] border border-amber-600/60 text-center max-w-xl mx-auto my-12 shadow-2xl space-y-4 animate-in fade-in">
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center mx-auto border border-amber-500/40">
                   <Lock className="w-6 h-6" />
                 </div>
-                <h2 className="text-lg font-black text-white">Acceso Restringido a Dirección General</h2>
+                <h2 className="text-lg font-black text-white">Acceso Restringido a Gerencia General</h2>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  El <strong>Dashboard Gerencial C-Level</strong> contiene métricas globales, auditoría de cuellos de botella y balances ejecutivos reservados exclusivamente para Dirección General y Sub Gerencia.
+                  El <strong>Dashboard Gerencial</strong> contiene métricas globales, auditoría de cuellos de botella y balances ejecutivos reservados exclusivamente para Gerencia General.
                 </p>
                 <button
                   onClick={() => setActiveTab('tasks')}
@@ -2067,7 +2085,7 @@ export default function App() {
               </div>
             ) : null}
 
-            {activeTab === 'statistics' && isCurrentUserExecutive ? (
+            {activeTab === 'statistics' && isCurrentUserGerencia ? (
               <GerencialMetricsAndStatisticsView
                 tasks={visibleTasks}
                 expenses={expenses}
@@ -2076,11 +2094,11 @@ export default function App() {
                 currentPersona={currentPersona}
                 allPersonas={personas}
                 isGerencia={isCurrentUserGerencia}
-                isSubGerencia={isCurrentUserSubGerencia}
+                isSubGerencia={false}
                 onNavigateToTasks={() => setActiveTab('tasks')}
                 onNavigateToDashboard={() => setActiveTab('dashboard')}
               />
-            ) : activeTab === 'statistics' && !isCurrentUserExecutive ? (
+            ) : activeTab === 'statistics' && !isCurrentUserGerencia ? (
               <div className="p-8 rounded-3xl bg-[#121622] border border-amber-600/60 text-center max-w-xl mx-auto my-12 shadow-2xl space-y-4 animate-in fade-in">
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center mx-auto border border-amber-500/40">
                   <Lock className="w-6 h-6" />
@@ -2115,7 +2133,7 @@ export default function App() {
                 currentPeriod={currentPeriod}
                 onPeriodChange={handlePeriodChange}
                 onResetFixedTasks={isCurrentUserGerencia ? handleResetFixedTasks : undefined}
-                onRenewWeeklyNextMonth={isCurrentUserExecutive ? handleRenewWeeklyNextMonth : undefined}
+                onRenewWeeklyNextMonth={isCurrentUserGerencia ? handleRenewWeeklyNextMonth : undefined}
                 onToggleWeeklyRecurrence={handleToggleWeeklyRecurrence}
                 onToggleMonthlyRecurrence={handleToggleMonthlyRecurrence}
                 onClearMonth={isCurrentUserGerencia ? handleClearMonth : undefined}
@@ -2258,7 +2276,10 @@ export default function App() {
           const pIsGerencia = p.department === 'GERENCIA' || p.profileType === 'GERENTE';
           const pIsSubGerencia = p.department === 'SUB_GERENCIA' || p.profileType === 'SUB_GERENTE';
           const pIsExecutive = pIsGerencia || pIsSubGerencia;
-          if (!pIsExecutive && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses' || activeTab === 'rate_matrix')) {
+          if (!pIsGerencia && (activeTab === 'dashboard' || activeTab === 'statistics' || activeTab === 'expenses')) {
+            setActiveTab('tasks');
+          }
+          if (!pIsExecutive && activeTab === 'rate_matrix') {
             setActiveTab('tasks');
           }
           if (!pIsGerencia && selectedArea === 'GERENCIA') {
@@ -2353,8 +2374,13 @@ export default function App() {
       <MobileNavBar
         activeTab={activeTab}
         onTabChange={(tab) => {
-          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses' || tab === 'rate_matrix') && !isCurrentUserExecutive) {
-            showToast('Acceso Restringido: Este panel es exclusivo de Dirección General y Sub Gerencia.');
+          if ((tab === 'dashboard' || tab === 'statistics' || tab === 'expenses') && !isCurrentUserGerencia) {
+            showToast('Acceso Restringido: Este panel es exclusivo de Gerencia General.');
+            setActiveTab('tasks');
+            return;
+          }
+          if (tab === 'rate_matrix' && !isCurrentUserExecutive) {
+            showToast('Acceso Restringido: Matriz y Aumentos es exclusivo de Gerencia y Subgerencia.');
             setActiveTab('tasks');
             return;
           }
@@ -2366,10 +2392,10 @@ export default function App() {
         unreadMentionsCount={unreadMentionsCount}
         currentPersona={currentPersona}
         onOpenProfileModal={() => {
-          if (isCurrentUserExecutive) {
+          if (isCurrentUserGerencia) {
             setIsProfileModalOpen(true);
           } else {
-            showToast('Acceso Bloqueado: Solo Gerencia y Sub Gerencia pueden supervisar otros puestos.');
+            showToast('Acceso Bloqueado: Solo Gerencia General puede supervisar otros puestos.');
           }
         }}
         onOpenPersonnelModal={() => setIsPersonnelModalOpen(true)}

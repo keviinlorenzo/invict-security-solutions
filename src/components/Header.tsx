@@ -214,7 +214,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="relative">
           <button
             onClick={() => {
-              if (!isExecutive) {
+              if (!isGerencia) {
                 setShowFixedPostAlert(prev => !prev);
                 setTimeout(() => setShowFixedPostAlert(false), 4500);
                 return;
@@ -222,15 +222,13 @@ export const Header: React.FC<HeaderProps> = ({
               setShowPersonaMenu(!showPersonaMenu);
             }}
             className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-colors text-left cursor-pointer ${
-              !isExecutive
+              !isGerencia
                 ? 'bg-[#141822] hover:bg-[#191f2c] border-[#252f44]'
                 : 'bg-[#161a23] hover:bg-[#1f2533] border-[#262c3b]'
             }`}
             title={
               isGerencia
                 ? 'Conmutar entre puestos de la empresa (Exclusivo Gerencia General)'
-                : isSubGerencia
-                ? 'Inspeccionar y conmutar puestos operativos (Sub Gerencia)'
                 : 'Puesto Fijo Asignado. Solo Dirección General puede alternar puestos.'
             }
           >
@@ -250,7 +248,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {currentPersona.role}
               </span>
             </div>
-            {isExecutive ? (
+            {isGerencia ? (
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-1" />
             ) : (
               <Lock className="w-3 h-3 text-slate-500 ml-1" />
@@ -270,7 +268,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {isExecutive && showPersonaMenu && (
+          {isGerencia && showPersonaMenu && (
             <>
               <div
                 className="fixed inset-0 z-40"

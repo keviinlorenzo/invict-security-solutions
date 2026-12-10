@@ -58,9 +58,7 @@ export const InvictFeedView: React.FC<InvictFeedViewProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isExecutive =
     currentPersona.department === 'GERENCIA' ||
-    currentPersona.department === 'SUB_GERENCIA' ||
-    currentPersona.profileType === 'GERENTE' ||
-    currentPersona.profileType === 'SUB_GERENTE';
+    currentPersona.profileType === 'GERENTE';
 
   // Detecta destinatarios específicos (@persona o @puesto) cuando no es @todos
   const detectedDirectedInfo = useMemo(() => {

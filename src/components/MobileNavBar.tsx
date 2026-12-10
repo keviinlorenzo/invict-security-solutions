@@ -119,8 +119,8 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
           <span className="text-[10px] mt-0.5 tracking-tight">Planillas</span>
         </button>
 
-        {/* Tab 3: Planillas Gerenciales (solo C-Level) o Calendario */}
-        {isExecutive ? (
+        {/* Tab 3: Planillas Gerenciales (solo Gerencia) o Calendario */}
+        {isGerencia ? (
           <button
             type="button"
             onClick={() => {
@@ -268,7 +268,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                 Otros Módulos:
               </span>
 
-              {isExecutive && (
+              {isGerencia && (
                 <>
                   <button
                     type="button"
@@ -284,7 +284,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                   >
                     <div className="flex items-center gap-2">
                       <LayoutDashboard className="w-4 h-4 text-amber-400" />
-                      <span>{isSubGerencia ? 'Dashboard & Planillas (Solo Vista)' : 'Dashboard & Planillas Gerenciales'}</span>
+                      <span>Dashboard & Planillas Gerenciales</span>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>
@@ -307,26 +307,28 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-400" />
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onTabChange('rate_matrix');
-                      setIsDrawerOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      activeTab === 'rate_matrix'
-                        ? 'bg-[#BE2629] text-white'
-                        : 'bg-[#161c28] text-cyan-300 hover:bg-[#1f2738] border border-cyan-800/40'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <Percent className="w-4 h-4 text-cyan-400" />
-                      <span>Matriz y Aumentos</span>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400" />
-                  </button>
                 </>
+              )}
+
+              {(isGerencia || isSubGerencia) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTabChange('rate_matrix');
+                    setIsDrawerOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    activeTab === 'rate_matrix'
+                      ? 'bg-[#BE2629] text-white'
+                      : 'bg-[#161c28] text-cyan-300 hover:bg-[#1f2738] border border-cyan-800/40'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Percent className="w-4 h-4 text-cyan-400" />
+                    <span>Matriz y Aumentos</span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </button>
               )}
 
               <button
@@ -384,7 +386,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                 </button>
               )}
 
-              {(isGerencia || isSubGerencia) && onOpenProfileModal && (
+              {isGerencia && onOpenProfileModal && (
                 <button
                   type="button"
                   onClick={() => {
@@ -395,7 +397,7 @@ export const MobileNavBar: React.FC<MobileNavBarProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <ArrowRightLeft className="w-4 h-4 text-[#BE2629]" />
-                    <span>{isGerencia ? 'Cambiar de Puesto (Exclusivo Gerencia)' : 'Inspeccionar Puestos de Trabajo'}</span>
+                    <span>Cambiar de Puesto (Exclusivo Gerencia)</span>
                   </div>
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </button>

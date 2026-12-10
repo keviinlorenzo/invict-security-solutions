@@ -12,7 +12,6 @@ import {
   Loader2,
   CheckCircle2,
   Lock,
-  Sparkles,
   BarChart3,
   Table as TableIcon,
   AlertTriangle,
@@ -37,7 +36,6 @@ import {
   getRateIncreaseMatrix,
   saveRateIncreaseMatrix,
   mergeRateIncreaseMatrix,
-  applyMonthReferencePercent,
   calculateNextMonthRate,
   computeRateWithVat,
   formatRateARS,
@@ -296,31 +294,6 @@ export const RateIncreaseMatrixView: React.FC<RateIncreaseMatrixViewProps> = ({
     persistMatrix(
       { ...matrixData, months: nextMonths },
       `${currentPersona.name} actualizó el índice mensual de ${period} (${safePct}%)`
-    );
-  };
-
-  const handleApplyMonthPercentToAll = (period: string) => {
-    const m = matrixData.months.find((x) => x.period === period);
-    if (!m) return;
-    const hasAnyExisting = matrixData.rows.some(
-      (r) => r.cells[period]?.rate !== null && r.cells[period]?.rate !== undefined
-    );
-    let onlyEmpty = false;
-    if (hasAnyExisting) {
-      const recalcAll = window.confirm(
-        `Ya existen tarifas cargadas en ${m.label}.\n\n` +
-          `• Aceptar: Recalcular TODOS los clientes con ${formatPercentAR(m.referencePercent)} sobre el mes anterior.\n` +
-          `• Cancelar: Completar únicamente los clientes que todavía están vacíos en ${m.label}.`
-      );
-      onlyEmpty = !recalcAll;
-    }
-    const updated = applyMonthReferencePercent(matrixData, period, onlyEmpty);
-    persistMatrix(
-      updated,
-      `${currentPersona.name} aplicó el aumento de ${formatPercentAR(m.referencePercent)} en ${m.label}`
-    );
-    onNotify?.(
-      `✓ Aumento de ${formatPercentAR(m.referencePercent)} aplicado en ${m.label}. Puedes ajustar individualmente cualquier cliente.`
     );
   };
 
@@ -780,7 +753,7 @@ export const RateIncreaseMatrixView: React.FC<RateIncreaseMatrixViewProps> = ({
                     <th className="py-3 px-3 min-w-[260px] sticky left-10 z-20 bg-[#181f2e] border-r-2 border-[#31405e]">
                       CLIENTES / PRESUPUESTOS
                     </th>
-                    {matrixData.months.map((m, mIdx) => (
+                    {matrixData.months.map((m) => (
                       <th
                         key={m.period}
                         colSpan={2}
@@ -800,17 +773,6 @@ export const RateIncreaseMatrixView: React.FC<RateIncreaseMatrixViewProps> = ({
                               />
                               <span className="text-emerald-400 text-[10px] font-mono ml-0.5">%</span>
                             </div>
-                            {mIdx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => handleApplyMonthPercentToAll(m.period)}
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-600/30 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/60 text-[9px] font-black transition cursor-pointer"
-                                title={`Calcular tarifas de ${m.label} aplicando ${formatPercentAR(m.referencePercent)} sobre ${matrixData.months[mIdx - 1].label}`}
-                              >
-                                <Sparkles className="w-2.5 h-2.5" />
-                                <span>Aplicar</span>
-                              </button>
-                            )}
                           </div>
                           <div className="grid grid-cols-2 w-full text-[9px] text-slate-400 font-semibold pt-0.5 border-t border-white/10">
                             <span>Valor Hora ($)</span>

@@ -75,21 +75,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
     badge?: number;
     badgeColor?: string;
     restrictedToGerencia?: boolean;
+    allowSubGerencia?: boolean;
     roleRequiredLabel?: string;
   }[] = [
     {
       id: 'dashboard',
-      label: isSubGerencia ? 'Dashboard Gerencial (Solo Vista)' : 'Dashboard Gerencial',
+      label: 'Dashboard Gerencial',
       icon: <LayoutDashboard className="w-4 h-4" />,
       restrictedToGerencia: true,
-      roleRequiredLabel: 'C-Level',
+      roleRequiredLabel: 'Gerencia',
     },
     {
       id: 'statistics',
       label: 'Métricas y Estadísticas',
       icon: <BarChart3 className="w-4 h-4 text-rose-400" />,
       restrictedToGerencia: true,
-      roleRequiredLabel: 'C-Level',
+      roleRequiredLabel: 'Gerencia',
     },
     {
       id: 'tasks',
@@ -119,13 +120,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Planillas Gerenciales',
       icon: <FileSpreadsheet className="w-4 h-4 text-emerald-400" />,
       restrictedToGerencia: true,
-      roleRequiredLabel: 'C-Level',
+      roleRequiredLabel: 'Gerencia',
     },
     {
       id: 'rate_matrix',
       label: 'Matriz y Aumentos',
       icon: <Percent className="w-4 h-4 text-cyan-400" />,
       restrictedToGerencia: true,
+      allowSubGerencia: true,
       roleRequiredLabel: 'Ger./Subg.',
     },
     {
@@ -137,8 +139,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
   ];
 
-  // Gerencia General and Sub Gerencia have access to Dashboard Gerencial
-  const visibleNavItems = navItems.filter((item) => !item.restrictedToGerencia || isExecutive);
+  // Solo Gerencia accede a Dashboard, Métricas y Planillas Gerenciales; Subgerencia accede únicamente a Matriz y Aumentos además de los módulos administrativos
+  const visibleNavItems = navItems.filter(
+    (item) => !item.restrictedToGerencia || isGerencia || (item.allowSubGerencia && isSubGerencia)
+  );
 
   const departmentFilters: { id: AreaType; label: string; icon: React.ReactNode }[] = [
     ...(isGerencia
@@ -201,13 +205,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <span>Rotación de Personal</span>
                 </button>
               )}
-              {(isGerencia || isSubGerencia) && onOpenProfileModal ? (
+              {isGerencia && onOpenProfileModal ? (
                 <button
                   onClick={onOpenProfileModal}
                   className="w-full flex items-center justify-center gap-1.5 px-2 py-1 bg-[#1a2130] hover:bg-[#232d42] border border-[#273248] rounded-lg text-[11px] text-slate-300 hover:text-white transition-colors cursor-pointer"
                 >
                   <ArrowRightLeft className="w-3 h-3 text-[#BE2629]" />
-                  <span>{isGerencia ? 'Cambiar de Puesto' : 'Inspeccionar Puestos'}</span>
+                  <span>Cambiar de Puesto</span>
                 </button>
               ) : (
                 <div className="flex items-center justify-center gap-1.5 px-2 py-1 bg-[#121620] border border-[#202738] rounded-lg text-[10px] text-slate-400">
@@ -227,7 +231,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <nav className="space-y-1">
             {visibleNavItems.map((item) => {
               const isActive = activeTab === item.id;
-              const isRestricted = item.restrictedToGerencia && !isExecutive;
+              const isRestricted =
+                item.restrictedToGerencia && !(isGerencia || (item.allowSubGerencia && isSubGerencia));
               return (
                 <button
                   key={item.id}
