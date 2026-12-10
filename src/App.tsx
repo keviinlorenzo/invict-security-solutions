@@ -93,12 +93,18 @@ import {
 import { resetMonthDataToZero, ensureManagerialMonthRolledOver } from './data/managerialSheetsData';
 import { getEmailNotificationLogs } from './utils/emailAlertService';
 import { registerServiceWorker } from './utils/serviceWorkerManager';
-import { checkAndTriggerDeadlineNotifications, checkAndTriggerContractExpiryNotifications } from './utils/notificationService';
+import {
+  checkAndTriggerDeadlineNotifications,
+  checkAndTriggerContractExpiryNotifications,
+  checkAndTriggerChequeExpiryNotifications,
+} from './utils/notificationService';
 import {
   ContractAlertItem,
   getContractAlertsForPersona,
   FIXED_TERM_CONTRACTS_EVENT,
 } from './data/fixedTermContractsData';
+import { getChequeAlertsForPersona, CHEQUES_ALERT_WINDOW_DAYS } from './data/chequesData';
+import { ADMIN_SHEETS_MUTATION_EVENT } from './utils/informesMetricsService';
 import { exportTasksToCSV } from './utils/exportUtils';
 import { exportTasksToPDF } from './utils/pdfExportUtils';
 import {
@@ -525,6 +531,25 @@ export default function App() {
     return () => {
       window.removeEventListener(FIXED_TERM_CONTRACTS_EVENT, refresh);
       window.removeEventListener('storage', refresh);
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [currentPersona]);
+
+  // Alertas nativas diarias de cheques próximos a vencer (<= 5 días): ÚNICAMENTE Gerencia y Administración
+  useEffect(() => {
+    const refreshCheques = () => {
+      const alerts = getChequeAlertsForPersona(currentPersona, CHEQUES_ALERT_WINDOW_DAYS);
+      if (alerts.length > 0) checkAndTriggerChequeExpiryNotifications(currentPersona);
+    };
+    refreshCheques();
+    window.addEventListener(ADMIN_SHEETS_MUTATION_EVENT, refreshCheques);
+    window.addEventListener('storage', refreshCheques);
+    const unsub = subscribeToCloudSync(refreshCheques);
+    const timer = window.setInterval(refreshCheques, 60 * 60 * 1000);
+    return () => {
+      window.removeEventListener(ADMIN_SHEETS_MUTATION_EVENT, refreshCheques);
+      window.removeEventListener('storage', refreshCheques);
       unsub();
       window.clearInterval(timer);
     };

@@ -34,7 +34,8 @@ import {
   ClipboardCheck,
   DollarSign,
   Save,
-  Loader2
+  Loader2,
+  Banknote
 } from 'lucide-react';
 import {
   broadcastCloudChange,
@@ -44,11 +45,19 @@ import {
   subscribeToCloudSync
 } from '../utils/cloudSyncService';
 import { FixedTermContractsSheet } from './FixedTermContractsSheet';
+import { ChequesSheetPanel } from './ChequesSheetPanel';
 import {
   canEditFixedTermContracts,
   getFixedTermContracts,
   FIXED_TERM_CONTRACTS_EVENT,
 } from '../data/fixedTermContractsData';
+import {
+  ChequeItem,
+  canPersonaEditCheques,
+  formatChequeDateAR,
+  getChequeDaysRemaining,
+  CHEQUES_ALERT_WINDOW_DAYS,
+} from '../data/chequesData';
 import { getManagerialMonthData } from '../data/managerialSheetsData';
 import { applyRegisteredCreatorPdfFooter } from '../utils/pdfExportUtils';
 import { CSV_REGISTERED_WATERMARK } from '../utils/exportUtils';
@@ -122,6 +131,7 @@ export interface AdminInformativeSheetsData {
   debeUniforme: PersonalDebeUniformeItem[];
   informesClientes: InformeClienteItem[];
   liquidacionesFinales?: LiquidacionFinalItem[];
+  cheques?: ChequeItem[];
 }
 
 export const STORAGE_KEY_ADMIN_SHEETS = 'invict_admin_informative_sheets';
@@ -222,6 +232,7 @@ const INITIAL_ADMIN_SHEETS_DATA: AdminInformativeSheetsData = {
     },
   ],
   liquidacionesFinales: [],
+  cheques: [],
 };
 
 /**
@@ -279,6 +290,7 @@ export function getAdminInformativeSheets(): AdminInformativeSheetsData {
         liquidacionesFinales: Array.isArray(parsed.liquidacionesFinales)
           ? parsed.liquidacionesFinales
           : [],
+        cheques: Array.isArray(parsed.cheques) ? parsed.cheques : [],
       };
     }
   } catch (err) {
@@ -319,6 +331,7 @@ export function saveAdminInformativeSheets(
           debeUniforme: stampList(data.debeUniforme, prev.debeUniforme),
           informesClientes: stampList(data.informesClientes, prev.informesClientes),
           liquidacionesFinales: stampList(data.liquidacionesFinales || [], prev.liquidacionesFinales || []),
+          cheques: stampList(data.cheques || [], prev.cheques || []),
         };
         if (removedIds.length > 0) {
           markRecordIdsDeleted(removedIds);
@@ -356,8 +369,44 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   onPeriodChange,
 }) => {
   const [activeSheet, setActiveSheet] = useState<
-    'sin_disep' | 'debe_uniforme' | 'informes_clientes' | 'contratos' | 'liquidaciones_finales'
-  >('informes_clientes');
+    'sin_disep' | 'debe_uniforme' | 'informes_clientes' | 'contratos' | 'liquidaciones_finales' | 'cheques'
+  >(() => {
+    try {
+      const requested = sessionStorage.getItem('invict_open_informative_sheet');
+      if (
+        requested === 'cheques' ||
+        requested === 'liquidaciones_finales' ||
+        requested === 'contratos' ||
+        requested === 'sin_disep' ||
+        requested === 'debe_uniforme' ||
+        requested === 'informes_clientes'
+      ) {
+        sessionStorage.removeItem('invict_open_informative_sheet');
+        return requested;
+      }
+    } catch {
+      // ignore
+    }
+    return 'informes_clientes';
+  });
+
+  useEffect(() => {
+    const handleSheetSwitch = (e: Event) => {
+      const targetSheet = (e as CustomEvent<string>)?.detail;
+      if (
+        targetSheet === 'cheques' ||
+        targetSheet === 'liquidaciones_finales' ||
+        targetSheet === 'contratos' ||
+        targetSheet === 'sin_disep' ||
+        targetSheet === 'debe_uniforme' ||
+        targetSheet === 'informes_clientes'
+      ) {
+        setActiveSheet(targetSheet);
+      }
+    };
+    window.addEventListener('invict_select_informative_sheet', handleSheetSwitch);
+    return () => window.removeEventListener('invict_select_informative_sheet', handleSheetSwitch);
+  }, []);
   const [contractsCount, setContractsCount] = useState(() => getFixedTermContracts().length);
   const [gerencialClients, setGerencialClients] = useState<string[]>(() =>
     getGerencialClientsList(currentPeriod || DEFAULT_PERIOD)
@@ -412,6 +461,11 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   const [formStatus, setFormStatus] = useState<InformeStatus>('Pendiente');
   const [formSentVia, setFormSentVia] = useState('Email Corporativo');
 
+  // Modal para agregar / editar cheque
+  const [isChequeModalOpen, setIsChequeModalOpen] = useState(false);
+  const [editingCheque, setEditingCheque] = useState<ChequeItem | null>(null);
+  const [sortedVisibleCheques, setSortedVisibleCheques] = useState<ChequeItem[]>([]);
+
   // Sincronizar período si cambia desde afuera
   useEffect(() => {
     if (currentPeriod && currentPeriod !== selectedPeriod) {
@@ -456,6 +510,9 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
         currentPersona.profileType === 'GERENTE')
   );
 
+  // 4. Planilla de Cheques: EXCLUSIVAMENTE Administración (Giuliana) y Gerencia
+  const canEditCheques = canPersonaEditCheques(currentPersona);
+
   const canEditCurrentSheet =
     activeSheet === 'informes_clientes'
       ? canEditInformes
@@ -463,6 +520,8 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       ? canEditFixedTermContracts(currentPersona)
       : activeSheet === 'liquidaciones_finales'
       ? canEditLiquidaciones
+      : activeSheet === 'cheques'
+      ? canEditCheques
       : canEditAdmin;
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -495,7 +554,9 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
     const summaryText =
       customLabel ||
       `${currentPersona.name} guardó manualmente la planilla informativa (${
-        activeSheet === 'liquidaciones_finales'
+        activeSheet === 'cheques'
+          ? 'Cheques'
+          : activeSheet === 'liquidaciones_finales'
           ? 'Liquidaciones Finales'
           : activeSheet === 'sin_disep'
           ? 'Personal Sin DISEP'
@@ -863,6 +924,106 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
     onNotify?.(`Registro "${target?.fullName || 'Sin nombre'}" eliminado de Liquidaciones Finales.`);
   };
 
+  // --- Handlers: CHEQUES (Exclusivo Administración y Gerencia) ---
+  const chequesList = sheetsData.cheques || [];
+
+  const chequeAlertsCount = useMemo(() => {
+    return chequesList.filter((ch) => {
+      if (ch.status === 'PAGADO' || !ch.paymentDate) return false;
+      const days = getChequeDaysRemaining(ch.paymentDate);
+      return days !== null && days <= CHEQUES_ALERT_WINDOW_DAYS;
+    }).length;
+  }, [chequesList]);
+
+  const handleOpenNewChequeModal = () => {
+    if (!canEditCheques) return;
+    setEditingCheque(null);
+    setIsChequeModalOpen(true);
+  };
+
+  const handleOpenEditChequeModal = (item: ChequeItem) => {
+    if (!canEditCheques) return;
+    setEditingCheque(item);
+    setIsChequeModalOpen(true);
+  };
+
+  const handleSaveCheque = (payload: Omit<ChequeItem, 'id'>, editingId?: string | null) => {
+    if (!canEditCheques) return;
+    const nowMs = Date.now();
+    const todayAr = new Date().toLocaleDateString('es-AR');
+
+    if (editingId) {
+      const nextList = chequesList.map((ch) =>
+        ch.id === editingId
+          ? {
+              ...ch,
+              ...payload,
+              updatedAt: todayAr,
+              updatedAtMs: nowMs,
+              updatedBy: currentPersona.name,
+            }
+          : ch
+      );
+      updateData(
+        { ...sheetsData, cheques: nextList },
+        `${currentPersona.name} actualizó el cheque N° ${payload.checkNumber}`
+      );
+      onNotify?.(`Cheque N° ${payload.checkNumber} actualizado correctamente.`);
+    } else {
+      const newCheque: ChequeItem = {
+        id: `chq-${nowMs}`,
+        ...payload,
+        createdAt: nowMs,
+        updatedAt: todayAr,
+        updatedAtMs: nowMs,
+        updatedBy: currentPersona.name,
+      };
+      const nextList = [...chequesList, newCheque];
+      updateData(
+        { ...sheetsData, cheques: nextList },
+        `${currentPersona.name} registró el cheque N° ${payload.checkNumber} ($ ${Number(payload.amount || 0).toLocaleString('es-AR')})`
+      );
+      onNotify?.(`Cheque N° ${payload.checkNumber} registrado en la planilla.`);
+    }
+    setIsChequeModalOpen(false);
+    setEditingCheque(null);
+  };
+
+  const handleToggleChequeStatus = (id: string) => {
+    if (!canEditCheques) return;
+    const nextList = chequesList.map((ch) => {
+      if (ch.id === id) {
+        const nextStatus = ch.status === 'PAGADO' ? 'PENDIENTE' : 'PAGADO';
+        return {
+          ...ch,
+          status: nextStatus as 'PAGADO' | 'PENDIENTE',
+          updatedAt: new Date().toLocaleDateString('es-AR'),
+          updatedAtMs: Date.now(),
+          updatedBy: currentPersona.name,
+        };
+      }
+      return ch;
+    });
+    const changed = nextList.find((x) => x.id === id);
+    updateData(
+      { ...sheetsData, cheques: nextList },
+      `${currentPersona.name} marcó el cheque N° ${changed?.checkNumber || ''} como ${changed?.status || 'PENDIENTE'}`
+    );
+    onNotify?.(`Cheque N° ${changed?.checkNumber || ''} actualizado a: ${changed?.status || 'PENDIENTE'}`);
+  };
+
+  const handleDeleteCheque = (id: string) => {
+    if (!canEditCheques) return;
+    const target = chequesList.find((c) => c.id === id);
+    if (!window.confirm(`¿Deseas eliminar el cheque N° ${target?.checkNumber || 'Sin número'}?`)) return;
+    const nextList = chequesList.filter((c) => c.id !== id);
+    updateData(
+      { ...sheetsData, cheques: nextList },
+      `${currentPersona.name} eliminó el cheque N° ${target?.checkNumber || ''}`
+    );
+    onNotify?.(`Cheque N° ${target?.checkNumber || ''} eliminado de la planilla.`);
+  };
+
   // --- Filtered Lists ---
   const q = searchTerm.toLowerCase().trim();
 
@@ -1101,6 +1262,61 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       applyRegisteredCreatorPdfFooter(doc, 'Planilla Informativa: Liquidaciones Finales');
       doc.save(`INVICT_Liquidaciones_Finales_${new Date().toISOString().slice(0, 10)}.pdf`);
       onNotify?.('Planilla de Liquidaciones Finales exportada a PDF.');
+    } else if (activeSheet === 'cheques') {
+      const exportList = sortedVisibleCheques.length > 0 ? sortedVisibleCheques : chequesList;
+      const monthCheques = chequesList.filter((c) => (c.paymentDate || '').startsWith(selectedPeriod));
+      const monthTotal = monthCheques.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      const visibleTotal = exportList.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      const visiblePending = exportList
+        .filter((c) => c.status !== 'PAGADO')
+        .reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      const visiblePaid = exportList
+        .filter((c) => c.status === 'PAGADO')
+        .reduce((s, c) => s + (Number(c.amount) || 0), 0);
+
+      doc.setTextColor(20, 25, 35);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.text(`PLANILLA INFORMATIVA: CONTROL DE CHEQUES · ${formatPeriodName(selectedPeriod).toUpperCase()}`, 14, 28);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text(
+        `Total Cheques del Mes (${formatPeriodName(selectedPeriod)}): $${monthTotal.toLocaleString('es-AR')} (${monthCheques.length}) · En vista: $${visibleTotal.toLocaleString('es-AR')} | Pendiente: $${visiblePending.toLocaleString('es-AR')} | Pagado: $${visiblePaid.toLocaleString('es-AR')}`,
+        14,
+        34
+      );
+
+      const tableRows = exportList.map((r, idx) => [
+        `#${idx + 1}`,
+        r.checkNumber || '-',
+        `$ ${Number(r.amount || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        formatChequeDateAR(r.paymentDate),
+        r.description || '-',
+        r.status === 'PAGADO' ? 'PAGADO' : 'PENDIENTE',
+      ]);
+
+      autoTable(doc, {
+        startY: 38,
+        head: [['N°', 'N° de Cheque', 'Valor ($ ARS)', 'Fecha a Pagar', 'Descripción', 'Estado']],
+        body: tableRows,
+        theme: 'striped',
+        headStyles: { fillColor: [101, 163, 13], textColor: [255, 255, 255], fontSize: 8.5, fontStyle: 'bold' },
+        bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+        columnStyles: {
+          0: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+          1: { cellWidth: 36, fontStyle: 'bold' },
+          2: { cellWidth: 34, halign: 'right', fontStyle: 'bold' },
+          3: { cellWidth: 30, halign: 'center' },
+          4: { cellWidth: 'auto' },
+          5: { cellWidth: 28, halign: 'center', fontStyle: 'bold' },
+        },
+        margin: { bottom: 16, left: 12, right: 12 },
+      });
+
+      applyRegisteredCreatorPdfFooter(doc, 'Planilla Informativa: Control de Cheques');
+      doc.save(`INVICT_Cheques_${selectedPeriod}.pdf`);
+      onNotify?.(`Planilla de Cheques (${formatPeriodName(selectedPeriod)}) exportada a PDF.`);
     } else {
       doc.setTextColor(20, 25, 35);
       doc.setFont('helvetica', 'bold');
@@ -1228,6 +1444,37 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       a.click();
       URL.revokeObjectURL(url);
       onNotify?.('Planilla de Liquidaciones Finales exportada a CSV.');
+    } else if (activeSheet === 'cheques') {
+      const exportList = sortedVisibleCheques.length > 0 ? sortedVisibleCheques : chequesList;
+      const monthCheques = chequesList.filter((c) => (c.paymentDate || '').startsWith(selectedPeriod));
+      const monthTotal = monthCheques.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      const headers = ['N°', 'Número de Cheque', 'Valor ($ ARS)', 'Fecha a Pagar', 'Descripción', 'Estado'];
+      const rows = exportList.map((r, idx) =>
+        [
+          String(idx + 1),
+          escape(r.checkNumber),
+          escape(String(Number(r.amount || 0))),
+          escape(r.paymentDate),
+          escape(r.description),
+          escape(r.status === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'),
+        ].join(';')
+      );
+      const summaryLine = `# RESUMEN (${formatPeriodName(selectedPeriod)}): Total Cheques del Mes: $${monthTotal} (${monthCheques.length} cheque/s) | Registros exportados: ${exportList.length}\n`;
+      const csv =
+        `\uFEFF# ${CSV_REGISTERED_WATERMARK}\n# PLANILLA INFORMATIVA: CONTROL DE CHEQUES\n` +
+        summaryLine +
+        headers.join(';') +
+        '\n' +
+        rows.join('\n') +
+        footerLine;
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `INVICT_Cheques_${selectedPeriod}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotify?.(`Planilla de Cheques (${formatPeriodName(selectedPeriod)}) exportada a CSV.`);
     } else {
       const headers = ['N°', 'Cliente / Objetivo', 'N° de Caso', 'Fecha de Envío', 'Vía de Envío', 'Estado', 'Descripción', 'Seguimiento / Medidas', 'Registrado Por'];
       const rows = filteredInformes.map((r) =>
@@ -1306,7 +1553,19 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
             </span>
 
             {/* Indicador dinámico de permisos según la planilla activa */}
-            {activeSheet === 'liquidaciones_finales' ? (
+            {activeSheet === 'cheques' ? (
+              canEditCheques ? (
+                <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-lime-950/80 text-lime-300 border border-lime-700/60 rounded-full flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 text-lime-400" />
+                  Modo Edición Habilitado ({currentPersona.department === 'GERENCIA' || currentPersona.profileType === 'GERENTE' ? 'Gerencia' : 'Administración - Giuliana'})
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-amber-950/80 text-amber-300 border border-amber-700/60 rounded-full flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-amber-400" />
+                  Modo Solo Lectura (Exclusivo Administración y Gerencia)
+                </span>
+              )
+            ) : activeSheet === 'liquidaciones_finales' ? (
               canEditLiquidaciones ? (
                 <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-emerald-950/80 text-emerald-300 border border-emerald-700/60 rounded-full flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3 text-emerald-400" />
@@ -1361,7 +1620,9 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
           </div>
 
           <h2 className="text-xl font-black text-white tracking-tight">
-            {activeSheet === 'liquidaciones_finales'
+            {activeSheet === 'cheques'
+              ? 'Planillas Informativas: Control de Cheques'
+              : activeSheet === 'liquidaciones_finales'
               ? 'Planillas Informativas: Liquidaciones Finales'
               : activeSheet === 'contratos'
               ? 'Planillas Informativas: Contratos a Plazo Fijo'
@@ -1370,7 +1631,9 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
               : 'Control Informativo: Personal Sin DISEP & Devolución de Uniformes'}
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-            {activeSheet === 'liquidaciones_finales'
+            {activeSheet === 'cheques'
+              ? 'Registro numerado y ordenable de cheques emitidos: número correlativo editable, valor, fecha de pago, descripción y estado (Pagado / Pendiente). BONO alerta día a día desde 5 días antes del vencimiento y figuran destacados en el calendario de Gerencia y Administración.'
+              : activeSheet === 'liquidaciones_finales'
               ? 'Control numerado de liquidaciones finales de vigiladores: objetivo asignado (vinculado con clientes de Gerencia), fecha de baja, fecha de citación en oficinas, monto a abonar (opcional), observaciones y estado de pago.'
               : activeSheet === 'contratos'
               ? 'Registro numerado de contratos a plazo fijo: colaborador, objetivo asignado, inicio y fin de contrato. La fecha de fin se refleja en el calendario y Recursos Humanos recibe una alerta una semana antes del vencimiento.'
@@ -1441,6 +1704,16 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
             >
               <Plus className="w-4 h-4" />
               <span>+ Nuevo Informe a Cliente</span>
+            </button>
+          )}
+
+          {activeSheet === 'cheques' && canEditCheques && (
+            <button
+              onClick={handleOpenNewChequeModal}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-lime-500 hover:bg-lime-400 text-black font-black text-xs shadow-lg transition-all cursor-pointer active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Nuevo Cheque</span>
             </button>
           )}
 
@@ -1550,11 +1823,39 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
               {totalLiquidacionesCount}
             </span>
           </button>
+
+          {/* TAB 6: CHEQUES (edición exclusiva Administración y Gerencia) */}
+          <button
+            onClick={() => setActiveSheet('cheques')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer border ${
+              activeSheet === 'cheques'
+                ? 'bg-lime-500 text-black border-lime-400 shadow-lg shadow-lime-950/40'
+                : 'bg-[#121620] text-slate-300 border-[#22293b] hover:bg-[#192030]'
+            }`}
+          >
+            <Banknote className="w-4 h-4" />
+            <span>6. CHEQUES</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                activeSheet === 'cheques' ? 'bg-black/25 text-black font-black' : 'bg-black/30 text-white'
+              }`}
+            >
+              {chequesList.length}
+            </span>
+            {chequeAlertsCount > 0 && (
+              <span
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-rose-600 text-white animate-pulse"
+                title={`${chequeAlertsCount} cheque(s) pendiente(s) a ≤ ${CHEQUES_ALERT_WINDOW_DAYS} días o vencidos`}
+              >
+                !{chequeAlertsCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Search & Month Controls */}
         <div className="flex items-center gap-2 flex-wrap">
-          {activeSheet === 'informes_clientes' && (
+          {(activeSheet === 'informes_clientes' || activeSheet === 'cheques') && (
             <div className="flex items-center gap-1.5 p-1 bg-[#121620] border border-[#22293b] rounded-xl shadow-sm">
               <button
                 type="button"
@@ -1565,7 +1866,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <div className="flex items-center gap-1.5 px-2 text-xs font-bold text-white">
-                <Calendar className="w-3.5 h-3.5 text-rose-400" />
+                <Calendar className={`w-3.5 h-3.5 ${activeSheet === 'cheques' ? 'text-lime-400' : 'text-rose-400'}`} />
                 <span>{formatPeriodName(selectedPeriod)}</span>
               </div>
               <button
@@ -1586,7 +1887,9 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder={
-                activeSheet === 'informes_clientes'
+                activeSheet === 'cheques'
+                  ? 'Buscar por N° cheque, descripción, monto o estado...'
+                  : activeSheet === 'informes_clientes'
                   ? 'Buscar por cliente, caso, descripción o seguimiento...'
                   : activeSheet === 'liquidaciones_finales'
                   ? 'Buscar por vigilador, objetivo, observación o estado...'
@@ -1597,6 +1900,66 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
           </div>
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* PLANILLA 6: CHEQUES (EDITA EXCLUSIVAMENTE ADMINISTRACIÓN Y GERENCIA) */}
+      {/* ========================================================================= */}
+      {activeSheet === 'cheques' && (
+        <div className="space-y-4">
+          <ChequesSheetPanel
+            cheques={chequesList}
+            canEdit={canEditCheques}
+            selectedPeriod={selectedPeriod}
+            searchTerm={searchTerm}
+            isModalOpen={isChequeModalOpen}
+            editingCheque={editingCheque}
+            onOpenNewModal={handleOpenNewChequeModal}
+            onOpenEditModal={handleOpenEditChequeModal}
+            onCloseModal={() => {
+              setIsChequeModalOpen(false);
+              setEditingCheque(null);
+            }}
+            onSaveCheque={handleSaveCheque}
+            onToggleStatus={handleToggleChequeStatus}
+            onDeleteCheque={handleDeleteCheque}
+            onSortChange={setSortedVisibleCheques}
+          />
+
+          {canEditCheques && (
+            <div className="p-4 rounded-2xl bg-[#121620] border border-[#22293b] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  Al finalizar la carga o modificación de cheques, presiona <strong>Guardar Información en la Nube</strong> para asegurar el respaldo inmediato.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleManualSaveToCloud()}
+                disabled={saveStatus === 'saving'}
+                className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs border border-emerald-400/80 shadow-lg transition-all cursor-pointer active:scale-95 shrink-0"
+              >
+                {saveStatus === 'saving' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Guardando en la nube...</span>
+                  </>
+                ) : saveStatus === 'saved' && !hasUnsavedChanges ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-white" />
+                    <span>✓ Guardado en la Nube {lastSavedAt ? `(${lastSavedAt})` : ''}</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Guardar Información en la Nube</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* PLANILLA 5: LIQUIDACIONES FINALES (EDITA EXCLUSIVAMENTE RR.HH. Y GERENCIA) */}

@@ -8,6 +8,15 @@ import {
   FIXED_TERM_CONTRACTS_EVENT,
   ContractCalendarEvent,
 } from '../data/fixedTermContractsData';
+import {
+  getChequeCalendarEventsForPersona,
+  canPersonaEditCheques,
+  getChequeDaysRemaining,
+  describeChequeDays,
+  ChequeCalendarEvent,
+  CHEQUES_ALERT_WINDOW_DAYS,
+} from '../data/chequesData';
+import { ADMIN_SHEETS_MUTATION_EVENT } from '../utils/informesMetricsService';
 import { subscribeToCloudSync } from '../utils/cloudSyncService';
 import {
   formatPeriodName,
@@ -28,7 +37,8 @@ import {
   RefreshCw,
   Flame,
   UserCheck,
-  Lock
+  Lock,
+  Banknote
 } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { InvictLogo } from './InvictLogo';
@@ -180,6 +190,41 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     });
     return map;
   }, [contractEvents]);
+
+  // Cheques a pagar: visibles ÚNICAMENTE para personas autorizadas a editar la planilla (Gerencia y Administración)
+  const canSeeChequesOnCalendar = canPersonaEditCheques(currentPersona);
+  const [chequeEvents, setChequeEvents] = useState<ChequeCalendarEvent[]>(() =>
+    getChequeCalendarEventsForPersona(currentPersona)
+  );
+  useEffect(() => {
+    const refreshCheques = () => setChequeEvents(getChequeCalendarEventsForPersona(currentPersona));
+    refreshCheques();
+    window.addEventListener(ADMIN_SHEETS_MUTATION_EVENT, refreshCheques);
+    window.addEventListener('storage', refreshCheques);
+    const unsub = subscribeToCloudSync(refreshCheques);
+    return () => {
+      window.removeEventListener(ADMIN_SHEETS_MUTATION_EVENT, refreshCheques);
+      window.removeEventListener('storage', refreshCheques);
+      unsub();
+    };
+  }, [currentPersona]);
+
+  const chequesByDay = useMemo(() => {
+    const map: Record<string, ChequeCalendarEvent[]> = {};
+    chequeEvents.forEach((ch) => {
+      (map[ch.date] = map[ch.date] || []).push(ch);
+    });
+    return map;
+  }, [chequeEvents]);
+
+  const monthChequesCount = useMemo(() => {
+    return chequeEvents.filter((ch) => (ch.date || '').startsWith(currentPeriod || DEFAULT_PERIOD)).length;
+  }, [chequeEvents, currentPeriod]);
+
+  const selectedDayCheques = useMemo(() => {
+    if (!selectedDayDate) return [];
+    return chequesByDay[selectedDayDate] || [];
+  }, [selectedDayDate, chequesByDay]);
 
   const [yearStr, monthStr] = (currentPeriod || DEFAULT_PERIOD).split('-');
   const year = parseInt(yearStr, 10);
@@ -518,6 +563,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       )}
 
+      {/* Leyenda diferenciada de Cheques a Pagar (Solo Gerencia y Administración) */}
+      {canSeeChequesOnCalendar && (
+        <div className="px-3.5 py-2.5 bg-lime-950/25 border border-lime-500/40 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-lime-950/90 border border-lime-400/70 text-lime-200 font-black text-[11px]">
+              <Banknote className="w-3.5 h-3.5 text-lime-400" />
+              <span>CHEQUES A PAGAR</span>
+            </span>
+            <span className="text-slate-300 text-[11px]">
+              Los cheques registrados se muestran en <strong className="text-lime-300">color lima</strong> para diferenciarlos de tus tareas operativas.
+            </span>
+          </div>
+          <span className="text-[11px] font-mono text-lime-300 font-bold">
+            {monthChequesCount} cheque{monthChequesCount === 1 ? '' : 's'} en {formatPeriodName(currentPeriod)}
+          </span>
+        </div>
+      )}
+
       {/* Main Calendar View: Grid & Day Side Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
         {/* Calendar Grid */}
@@ -537,8 +600,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {calendarCells.map((cell) => {
               const dayTasks = tasksByDay[cell.dateStr] || [];
               const dayGoogleEvents = googleEventsByDay[cell.dateStr] || [];
+              const dayCheques = chequesByDay[cell.dateStr] || [];
               const isSelected = selectedDayDate === cell.dateStr;
               const hasUrgent = dayTasks.some(t => t.priority === 'Urgente' && t.status !== 'Completada');
+              const hasPendingCheque = dayCheques.some(c => c.status !== 'PAGADO');
 
               return (
                 <div
@@ -573,6 +638,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-1">
+                      {hasPendingCheque && (
+                        <span
+                          title={`${dayCheques.length} cheque(s) con fecha de pago este día`}
+                          className="inline-flex items-center px-1 py-0.2 rounded bg-lime-950/90 border border-lime-400/70 text-lime-300"
+                        >
+                          <Banknote className="w-3 h-3" />
+                        </span>
+                      )}
                       {hasUrgent && (
                         <span title="Tarea urgente para este día">
                           <Flame className="w-3.5 h-3.5 text-red-400 animate-pulse" />
@@ -639,6 +712,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                     ))}
 
+                    {dayCheques.slice(0, 2).map((ch) => {
+                      const isPaid = ch.status === 'PAGADO';
+                      return (
+                        <div
+                          key={ch.id}
+                          title={`Cheque N° ${ch.checkNumber} · $${Number(ch.amount || 0).toLocaleString('es-AR')} · ${ch.status}${ch.description ? ` — ${ch.description}` : ''}`}
+                          className={`text-[10px] px-1.5 py-0.5 rounded border truncate flex items-center gap-1 font-semibold ${
+                            isPaid
+                              ? 'border-lime-700/50 bg-lime-950/25 text-lime-300/60 line-through'
+                              : 'border-lime-400/80 bg-lime-950/65 text-lime-200 shadow-sm'
+                          }`}
+                        >
+                          <Banknote className="w-3 h-3 text-lime-400 shrink-0" />
+                          <span className="text-[9px] font-black uppercase text-lime-300 shrink-0">CHQ:</span>
+                          <span className="truncate">
+                            N° {ch.checkNumber} · ${Number(ch.amount || 0).toLocaleString('es-AR')}
+                          </span>
+                          {isPaid && <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0 ml-auto" />}
+                        </div>
+                      );
+                    })}
+                    {dayCheques.length > 2 && (
+                      <div className="text-[9px] text-lime-300 font-mono text-center font-bold">
+                        +{dayCheques.length - 2} cheque(s) más...
+                      </div>
+                    )}
+
                     {dayTasks.length > 3 && (
                       <div className="text-[9px] text-slate-400 font-mono text-center">
                         +{dayTasks.length - 3} más...
@@ -674,11 +774,62 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 {selectedDayDate || 'Seleccione una fecha'}
               </h3>
               <p className="text-[11px] text-slate-400 mt-0.5">
-                {selectedDayTasks.length} tarea{selectedDayTasks.length === 1 ? '' : 's'} asignada{selectedDayTasks.length === 1 ? '' : 's'}.
+                {selectedDayTasks.length} tarea{selectedDayTasks.length === 1 ? '' : 's'} asignada{selectedDayTasks.length === 1 ? '' : 's'}
+                {selectedDayCheques.length > 0 && (
+                  <span className="text-lime-300 font-bold">
+                    {' '}· {selectedDayCheques.length} cheque{selectedDayCheques.length === 1 ? '' : 's'}
+                  </span>
+                )}.
               </p>
             </div>
 
             <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
+              {selectedDayCheques.map((ch) => {
+                const days = getChequeDaysRemaining(ch.date);
+                const isPaid = ch.status === 'PAGADO';
+                const isUrgentCheque = !isPaid && days !== null && days <= CHEQUES_ALERT_WINDOW_DAYS;
+                return (
+                  <div
+                    key={ch.id}
+                    className={`p-3 rounded-xl border space-y-1.5 ${
+                      isPaid
+                        ? 'border-lime-700/50 bg-lime-950/20'
+                        : 'border-lime-400/70 bg-lime-950/45 shadow-md shadow-lime-950/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase px-2 py-0.5 rounded border bg-lime-900/70 text-lime-200 border-lime-400/60">
+                        <Banknote className="w-3 h-3 text-lime-300" />
+                        <span>Cheque a Pagar</span>
+                      </span>
+                      <span
+                        className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                          isPaid
+                            ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/70'
+                            : 'bg-amber-950/80 text-amber-300 border-amber-500/70'
+                        }`}
+                      >
+                        {isPaid ? '✓ PAGADO' : 'PENDIENTE'}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs font-black font-mono text-white">N° {ch.checkNumber}</span>
+                      <span className="text-sm font-black font-mono text-lime-300">
+                        $ {Number(ch.amount || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    {ch.description && (
+                      <div className="text-[11px] text-slate-200 leading-snug">{ch.description}</div>
+                    )}
+                    {!isPaid && days !== null && (
+                      <div className={`text-[10px] font-mono font-bold ${isUrgentCheque ? 'text-rose-300' : 'text-lime-300'}`}>
+                        {describeChequeDays(days)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
               {selectedDayDate && (contractsByDay[selectedDayDate] || []).map((ct) => {
                 const days = getContractDaysRemaining(ct.date);
                 return (

@@ -3,8 +3,15 @@ import { calculateDaysRemaining } from './dateUtils';
 import { sendEmailAlertForMention } from './emailAlertService';
 import { USER_PERSONAS } from '../data/mockData';
 import { getContractAlertsForPersona, describeContractDays, formatContractDate } from '../data/fixedTermContractsData';
+import {
+  getChequeAlertsForPersona,
+  describeChequeDays,
+  formatChequeDateAR,
+  CHEQUES_ALERT_WINDOW_DAYS,
+} from '../data/chequesData';
 
 const NOTIFIED_CONTRACTS_KEY = 'invict_notified_contract_alerts';
+const NOTIFIED_CHEQUES_KEY = 'invict_notified_cheque_alerts';
 
 const NOTIFICATIONS_ENABLED_KEY = 'invict_web_notifications_enabled';
 const NOTIFIED_TASKS_KEY = 'invict_notified_tasks_ids';
@@ -195,4 +202,35 @@ export function checkAndTriggerContractExpiryNotifications(persona: UserPersona)
   });
 
   saveNotifiedIds(NOTIFIED_CONTRACTS_KEY, notified);
+}
+
+/**
+ * Notificación nativa diaria de vencimiento de cheques (<= 5 días antes de fecha de pago).
+ * ÚNICAMENTE se dispara en dispositivos/sesiones de Gerencia y Administración (Giuliana).
+ * Se notifica una vez por cheque y por día hasta que se marque como PAGADO.
+ */
+export function checkAndTriggerChequeExpiryNotifications(persona: UserPersona): void {
+  const alerts = getChequeAlertsForPersona(persona, CHEQUES_ALERT_WINDOW_DAYS);
+  if (alerts.length === 0) return;
+  if (!isNotificationSupported() || getNotificationPermission() !== 'granted' || !areWebNotificationsEnabled()) {
+    return;
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const notified = getNotifiedIds(NOTIFIED_CHEQUES_KEY);
+
+  alerts.forEach((ch) => {
+    const key = `${ch.id}|${ch.paymentDate}|${today}`;
+    if (notified.has(key)) return;
+    showNativeNotification(`INVICT Cheques: Cheque N° ${ch.checkNumber} ($ ${Number(ch.amount || 0).toLocaleString('es-AR')})`, {
+      body: `${describeChequeDays(ch.daysRemaining)} · Fecha a pagar: ${formatChequeDateAR(ch.paymentDate)}${ch.description ? `\n${ch.description}` : ''}`,
+      icon: '/icons/icon-192-v2.png',
+      badge: '/icons/icon-192-v2.png',
+      tag: `cheque-${ch.id}-${today}`,
+      requireInteraction: true,
+    });
+    notified.add(key);
+  });
+
+  saveNotifiedIds(NOTIFIED_CHEQUES_KEY, notified);
 }

@@ -69,6 +69,15 @@ import {
   formatContractDate,
   FIXED_TERM_CONTRACTS_EVENT,
 } from '../data/fixedTermContractsData';
+import {
+  getChequeAlertsForPersona,
+  describeChequeDays,
+  formatChequeDateAR,
+  answerChequeQuery,
+  CHEQUES_ALERT_WINDOW_DAYS,
+  ChequeAlertItem,
+} from '../data/chequesData';
+import { ADMIN_SHEETS_MUTATION_EVENT } from '../utils/informesMetricsService';
 import { subscribeToCloudSync } from '../utils/cloudSyncService';
 
 interface BonoChatAssistantProps {
@@ -93,6 +102,9 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [hasUnreadAlert, setHasUnreadAlert] = useState(false);
+  const [urgentChequeAlerts, setUrgentChequeAlerts] = useState<ChequeAlertItem[]>(() =>
+    getChequeAlertsForPersona(currentUser, CHEQUES_ALERT_WINDOW_DAYS)
+  );
   const [showMemoryModal, setShowMemoryModal] = useState(false);
 
   // Daily session & history state
@@ -167,6 +179,65 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
       window.clearInterval(timer);
     };
   }, [currentUser.id, currentUser.department, currentUser.profileType]);
+
+  // BONO avisa día a día cuando faltan <= 5 días para el pago de un cheque PENDIENTE (solo Gerencia y Administración)
+  useEffect(() => {
+    const checkCheques = () => {
+      const alerts = getChequeAlertsForPersona(currentUser, CHEQUES_ALERT_WINDOW_DAYS);
+      setUrgentChequeAlerts(alerts);
+      if (alerts.length === 0) return;
+
+      const today = getTodayDateKey();
+      const storeKey = `bono_cheque_alerts_${currentUser.id}`;
+      let notified: string[] = [];
+      try {
+        notified = JSON.parse(localStorage.getItem(storeKey) || '[]');
+      } catch (e) {}
+
+      const fresh = alerts.filter(a => !notified.includes(`${a.id}|${a.paymentDate}|${today}`));
+      if (fresh.length === 0) return;
+
+      const totalAmount = fresh.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+      const lines = fresh
+        .map(
+          a =>
+            `• **Cheque N° ${a.checkNumber}** — **$ ${Number(a.amount || 0).toLocaleString('es-AR')}** · Fecha de pago: **${formatChequeDateAR(a.paymentDate)}** (**${describeChequeDays(a.daysRemaining)}**)${a.description ? ` · _${a.description}_` : ''}`
+        )
+        .join('\n');
+
+      const bonoMsg: BonoMessage = {
+        id: `bono-cheque-${Date.now()}`,
+        sender: 'bono',
+        text: `💳 **Alerta Diaria de Cheques (≤ ${CHEQUES_ALERT_WINDOW_DAYS} días):** ${fresh.length === 1 ? 'tienes 1 cheque pendiente próximo a vencer' : `tienes ${fresh.length} cheques pendientes próximos a vencer`} por un total de **$ ${totalAmount.toLocaleString('es-AR')}**:\n\n${lines}\n\nTe recordaré esto día a día hasta que se marquen como **PAGADO** en **Planillas Informativas → 6. CHEQUES**.`,
+        timestamp: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }),
+        modelLabel: 'BONO AI • Alerta Cheques',
+        suggestedAction: {
+          label: 'Abrir Planilla de Cheques',
+          onClickTab: 'admin_sheets',
+        },
+      };
+      setMessages(prev => [...prev, bonoMsg]);
+      setHasUnreadAlert(true);
+      try {
+        localStorage.setItem(
+          storeKey,
+          JSON.stringify([...notified, ...fresh.map(a => `${a.id}|${a.paymentDate}|${today}`)].slice(-300))
+        );
+      } catch (e) {}
+    };
+
+    checkCheques();
+    window.addEventListener(ADMIN_SHEETS_MUTATION_EVENT, checkCheques);
+    window.addEventListener('storage', checkCheques);
+    const unsub = subscribeToCloudSync(checkCheques);
+    const timer = window.setInterval(checkCheques, 60 * 60 * 1000);
+    return () => {
+      window.removeEventListener(ADMIN_SHEETS_MUTATION_EVENT, checkCheques);
+      window.removeEventListener('storage', checkCheques);
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [currentUser.id, currentUser.department, currentUser.profileType, currentUser.name, currentUser.email]);
 
   // Periodic check for day change to automatically renew Bono daily conversation
   useEffect(() => {
@@ -294,6 +365,19 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
         }
       }
 
+      // 2c. Cheques próximos a vencer / control de cheques
+      if (!replyText) {
+        const chequeAnswer = answerChequeQuery(text, currentUser);
+        if (chequeAnswer) {
+          replyText = chequeAnswer;
+          modelLabel = 'BONO AI • Control de Cheques';
+          suggestedAction = {
+            label: 'Abrir Planilla de Cheques',
+            onClickTab: 'admin_sheets',
+          };
+        }
+      }
+
       // 3. Query the Intelligent Hybrid + Cloud AI Engine (Free & Unlimited)
       if (!replyText) {
         const conversationHistory: BonoHistoryTurn[] = messages
@@ -381,6 +465,32 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
       {/* Floating Action Button at Bottom Right */}
       {!isOpen && (
         <div className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 flex items-center gap-3">
+          {/* Reminder toast if there are upcoming cheques (<= 5 days) for Gerencia & Administración */}
+          {urgentChequeAlerts.length > 0 && (
+            <div
+              onClick={() => {
+                setHasUnreadAlert(false);
+                try {
+                  sessionStorage.setItem('invict_open_informative_sheet', 'cheques');
+                  window.dispatchEvent(new CustomEvent('invict_select_informative_sheet', { detail: 'cheques' }));
+                } catch {}
+                if (onNavigateTab) {
+                  onNavigateTab('admin_sheets');
+                }
+              }}
+              className="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#141c12]/95 border-2 border-lime-400 text-slate-100 shadow-2xl cursor-pointer hover:bg-[#1a2617] hover:scale-105 active:scale-95 transition-all"
+              title="Haz clic para abrir la Planilla de Cheques"
+            >
+              <div className="w-2.5 h-2.5 rounded-full bg-lime-400 animate-ping" />
+              <div className="text-xs">
+                <span className="font-bold text-lime-300">Bono Cheques:</span>{' '}
+                <span className="font-bold text-white">{urgentChequeAlerts.length}</span>{' '}
+                {urgentChequeAlerts.length === 1 ? 'cheque vence en ≤ 5 días' : 'cheques vencen en ≤ 5 días'}
+                <span className="ml-2 text-[10px] text-lime-300 font-bold underline">Ver Cheques →</span>
+              </div>
+            </div>
+          )}
+
           {/* Reminder toast if there are urgent tasks - Clicking redirects directly to tasks panel */}
           {hasUnreadAlert && urgentUserTasks.length > 0 && (
             <div
@@ -644,6 +754,12 @@ export const BonoChatAssistant: React.FC<BonoChatAssistantProps> = ({
                                     return;
                                   }
                                   if (act.onClickTab && onNavigateTab) {
+                                    if (act.onClickTab === 'admin_sheets' && act.label.toLowerCase().includes('cheque')) {
+                                      try {
+                                        sessionStorage.setItem('invict_open_informative_sheet', 'cheques');
+                                        window.dispatchEvent(new CustomEvent('invict_select_informative_sheet', { detail: 'cheques' }));
+                                      } catch {}
+                                    }
                                     onNavigateTab(act.onClickTab);
                                     setIsMinimized(true);
                                   }

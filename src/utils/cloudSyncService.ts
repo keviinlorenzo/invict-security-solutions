@@ -157,6 +157,7 @@ export function mergeAdminInformativeSheets(
     debeUniforme: mergeRecordsById(localSheets.debeUniforme, remoteSheets.debeUniforme, extraDeletedIds, allowRecentLocalOnly),
     informesClientes: mergeRecordsById(localSheets.informesClientes, remoteSheets.informesClientes, extraDeletedIds, allowRecentLocalOnly),
     liquidacionesFinales: mergeRecordsById(localSheets.liquidacionesFinales, remoteSheets.liquidacionesFinales, extraDeletedIds, allowRecentLocalOnly),
+    cheques: mergeRecordsById(localSheets.cheques, remoteSheets.cheques, extraDeletedIds, allowRecentLocalOnly),
   };
 }
 
@@ -440,7 +441,7 @@ function buildDomainScopedSnapshot(
           eventData &&
           typeof eventData === 'object' &&
           !Array.isArray(eventData) &&
-          ('sinDisep' in eventData || 'debeUniforme' in eventData || 'informesClientes' in eventData || 'liquidacionesFinales' in eventData)
+          ('sinDisep' in eventData || 'debeUniforme' in eventData || 'informesClientes' in eventData || 'liquidacionesFinales' in eventData || 'cheques' in eventData)
         ) {
           if (k !== 'invict_admin_informative_sheets') delete snapshot[k];
         } else if (Array.isArray(eventData)) {
@@ -557,6 +558,7 @@ export function applyStateSnapshotToLocalStorage(snapshot: Record<string, any>):
           debeUniforme: Array.isArray(s.debeUniforme) ? s.debeUniforme.filter((x: any) => x?.id && !deletedRecordsSet.has(x.id)) : [],
           informesClientes: Array.isArray(s.informesClientes) ? s.informesClientes.filter((x: any) => x?.id && !deletedRecordsSet.has(x.id)) : [],
           liquidacionesFinales: Array.isArray(s.liquidacionesFinales) ? s.liquidacionesFinales.filter((x: any) => x?.id && !deletedRecordsSet.has(x.id)) : [],
+          cheques: Array.isArray(s.cheques) ? s.cheques.filter((x: any) => x?.id && !deletedRecordsSet.has(x.id)) : [],
         };
       }
     } catch {
@@ -837,7 +839,7 @@ function initRemoteSync() {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.map((k) => (k !== 'invict-cache-v27' ? window.caches.delete(k) : Promise.resolve(false)))
+          keys.map((k) => (k !== 'invict-cache-v28' ? window.caches.delete(k) : Promise.resolve(false)))
         )
       )
       .then(startInitialFetch)
@@ -1200,7 +1202,7 @@ export async function forceSaveToCloudNow(
         data &&
         typeof data === 'object' &&
         !Array.isArray(data) &&
-        ('sinDisep' in data || 'debeUniforme' in data || 'informesClientes' in data || 'liquidacionesFinales' in data)
+        ('sinDisep' in data || 'debeUniforme' in data || 'informesClientes' in data || 'liquidacionesFinales' in data || 'cheques' in data)
       ) {
         const stampAll = (arr: any[]) =>
           (Array.isArray(arr) ? arr : []).map((item) =>
@@ -1214,6 +1216,7 @@ export async function forceSaveToCloudNow(
           debeUniforme: stampAll(data.debeUniforme),
           informesClientes: stampAll(data.informesClientes),
           liquidacionesFinales: stampAll(data.liquidacionesFinales),
+          cheques: stampAll(data.cheques),
         };
         localStorage.setItem('invict_admin_informative_sheets', JSON.stringify(stamped));
         data = stamped;
