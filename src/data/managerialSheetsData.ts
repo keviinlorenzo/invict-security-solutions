@@ -62,6 +62,26 @@ export function isSacPeriod(period: string | undefined | null): boolean {
 }
 
 /**
+ * Determina si el período (YYYY-MM) corresponde a DICIEMBRE (-12),
+ * único mes habilitado para el Retiro de Fin de Año societario.
+ */
+export function isYearEndWithdrawalPeriod(period: string | undefined | null): boolean {
+  if (!period || typeof period !== 'string') return false;
+  const parts = period.trim().split('-');
+  return parts.length >= 2 && parts[1] === '12';
+}
+
+export interface YearEndWithdrawalItem {
+  id: string;
+  concept: string; // Socio / Concepto del retiro anual
+  amount: number; // Monto $ ARS
+  date?: string; // Fecha del retiro (YYYY-MM-DD)
+  status: 'PAGADO' | 'PENDIENTE';
+  notes?: string;
+  updatedAt?: number;
+}
+
+/**
  * Ordena la lista de colaboradores estrictamente en orden alfabético (A-Z)
  * por su Apellido y Nombre, reasignando correlativamente los índices # 1..N.
  */
@@ -200,6 +220,7 @@ export interface ManagerialMonthData {
   bankExpenses: BankExpenseItem[];
   salaries: EmployeeSalaryItem[];
   clientBilling: ClientBillingItem[];
+  yearEndWithdrawals?: YearEndWithdrawalItem[]; // Retiro societario de fin de año (solo Diciembre)
   updatedAt?: number;
   resetAt?: number;
   deletedItemIds?: string[];
@@ -538,7 +559,10 @@ export function isMockTemplateManagerialSheet(data: ManagerialMonthData | null |
  */
 function normalizeManagerialMonthData(parsed: ManagerialMonthData): ManagerialMonthData {
   if (!parsed.bankExpenses) {
-    parsed.bankExpenses = INITIAL_OCTOBER_DATA.bankExpenses;
+    parsed.bankExpenses = [];
+  }
+  if (!Array.isArray(parsed.yearEndWithdrawals)) {
+    parsed.yearEndWithdrawals = [];
   }
   if (Array.isArray(parsed.clientBilling)) {
     parsed.clientBilling = parsed.clientBilling.map((c: ClientBillingItem) => {
@@ -712,6 +736,7 @@ export function cloneManagerialSheetForNewPeriod(
     bankExpenses: clonedBank,
     salaries: clonedSalaries,
     clientBilling: clonedClients,
+    yearEndWithdrawals: [],
     updatedAt: now,
     rolledOverFrom: sourceData.period,
     deletedItemIds: [],
@@ -923,6 +948,7 @@ export function mergeManagerialMonthData(
   const mergedFixed = mergeList(localData.fixedExpenses, remoteData.fixedExpenses);
   const mergedBank = mergeList(localData.bankExpenses, remoteData.bankExpenses);
   const mergedClients = mergeList(localData.clientBilling, remoteData.clientBilling);
+  const mergedWithdrawals = mergeList(localData.yearEndWithdrawals || [], remoteData.yearEndWithdrawals || []);
 
   const newerBase =
     (localData.updatedAt || 0) >= (remoteData.updatedAt || 0) ? localData : remoteData;
@@ -935,6 +961,7 @@ export function mergeManagerialMonthData(
     fixedExpenses: mergedFixed,
     bankExpenses: mergedBank,
     clientBilling: mergedClients,
+    yearEndWithdrawals: mergedWithdrawals,
     updatedAt: Math.max(Number(localData.updatedAt || 0), Number(remoteData.updatedAt || 0), Date.now()),
     resetAt: Math.max(localReset, remoteReset) || undefined,
     deletedItemIds: Array.from(deletedSet),
@@ -976,6 +1003,7 @@ export function saveManagerialMonthData(period: string, data: ManagerialMonthDat
           fixedExpenses: stampArr(data.fixedExpenses, prev.fixedExpenses),
           bankExpenses: stampArr(data.bankExpenses, prev.bankExpenses),
           clientBilling: stampArr(data.clientBilling, prev.clientBilling),
+          yearEndWithdrawals: stampArr(data.yearEndWithdrawals || [], prev.yearEndWithdrawals || []),
         };
       }
     } catch {
@@ -1107,6 +1135,12 @@ export function resetMonthDataToZero(period: string = getCurrentPeriodString()):
       withholdings: 0,
       totalNet: 0,
       status: 'IMPAGO',
+      updatedAt: now,
+    })),
+    yearEndWithdrawals: (current.yearEndWithdrawals || []).map(w => ({
+      ...w,
+      amount: 0,
+      status: 'PENDIENTE',
       updatedAt: now,
     })),
   };
@@ -1316,6 +1350,7 @@ export function calculateManagerialMetrics(
   const data = customData || getManagerialMonthData(period);
   const activePeriod = data.period || period;
   const isSacMonth = isSacPeriod(activePeriod);
+  const isDecember = isYearEndWithdrawalPeriod(activePeriod);
   const profitability = calculateClientProfitability(data);
 
   // Total Ingresos Reales (Suma exacta del Total Neto de los clientes cargados)
@@ -1385,9 +1420,26 @@ export function calculateManagerialMetrics(
   // Total Gastos Bancarios Reales
   const totalBankExpenses = (data.bankExpenses || []).reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
-  // Margen Neto Global Real (Ingresos - Sueldos - SAC - Gastos Fijos - Gastos Bancarios)
+  // Retiro de Fin de Año / Distribución Societaria (Exclusivo Diciembre - no distorsiona rentabilidad por cliente)
+  const yearEndWithdrawalsList = isDecember ? data.yearEndWithdrawals || [] : [];
+  const totalYearEndWithdrawals = yearEndWithdrawalsList.reduce(
+    (acc, w) => acc + Math.max(0, Number(w.amount) || 0),
+    0
+  );
+  const paidYearEndWithdrawals = yearEndWithdrawalsList.filter(w => w.status === 'PAGADO');
+  const paidYearEndWithdrawalsCount = paidYearEndWithdrawals.length;
+  const paidYearEndWithdrawalsAmount = paidYearEndWithdrawals.reduce(
+    (acc, w) => acc + Math.max(0, Number(w.amount) || 0),
+    0
+  );
+  const pendingYearEndWithdrawalsCount = yearEndWithdrawalsList.length - paidYearEndWithdrawalsCount;
+  const pendingYearEndWithdrawalsAmount = Math.max(0, totalYearEndWithdrawals - paidYearEndWithdrawalsAmount);
+
+  // Margen Operativo (antes del retiro de fin de año) y Margen Neto Final Real (después del retiro de diciembre)
   const totalAllCosts = totalDirectCosts + totalFixedExpenses + totalBankExpenses;
-  const globalNetMargin = totalIncome - totalAllCosts;
+  const operatingNetMargin = totalIncome - totalAllCosts;
+  const operatingNetMarginPercent = totalIncome > 0 ? Math.round((operatingNetMargin / totalIncome) * 100) : 0;
+  const globalNetMargin = operatingNetMargin - totalYearEndWithdrawals;
   const globalNetMarginPercent = totalIncome > 0 ? Math.round((globalNetMargin / totalIncome) * 100) : 0;
 
   // Alertas y desglose de Cobranza de Clientes (Facturación PAGO vs IMPAGO)
@@ -1474,11 +1526,27 @@ export function calculateManagerialMetrics(
       percentage: totalIncome > 0 ? Math.round((totalBankExpenses / totalIncome) * 100) : 0,
       notes: `${(data.bankExpenses || []).length} débitos y comisiones`,
     },
+    ...(isDecember
+      ? [
+          {
+            concept: 'Margen Operativo (Antes de Retiro Anual)',
+            amount: operatingNetMargin,
+            percentage: operatingNetMarginPercent,
+            notes: 'Resultado operativo del mes antes de distribución societaria',
+          },
+          {
+            concept: 'Retiro de Fin de Año (Diciembre)',
+            amount: -totalYearEndWithdrawals,
+            percentage: totalIncome > 0 ? Math.round((totalYearEndWithdrawals / totalIncome) * 100) : 0,
+            notes: `${yearEndWithdrawalsList.length} retiro(s) (${paidYearEndWithdrawalsCount} pagados / ${pendingYearEndWithdrawalsCount} pendientes)`,
+          },
+        ]
+      : []),
     {
-      concept: 'Margen Neto Consolidado',
+      concept: isDecember ? 'Margen Neto Final Consolidado' : 'Margen Neto Consolidado',
       amount: globalNetMargin,
       percentage: globalNetMarginPercent,
-      notes: 'Resultado operativo libre C-Level',
+      notes: isDecember ? 'Resultado neto libre tras retiro societario de diciembre' : 'Resultado operativo libre C-Level',
     },
   ];
 
@@ -1517,6 +1585,14 @@ export function calculateManagerialMetrics(
     profitability,
     unassignedEmployees,
     isSacMonth,
+    isDecember,
+    totalYearEndWithdrawals,
+    paidYearEndWithdrawalsAmount,
+    paidYearEndWithdrawalsCount,
+    pendingYearEndWithdrawalsAmount,
+    pendingYearEndWithdrawalsCount,
+    operatingNetMargin,
+    operatingNetMarginPercent,
     totalIncome,
     totalBaseSalaries,
     totalSacReceipt,

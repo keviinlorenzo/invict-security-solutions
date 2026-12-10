@@ -51,6 +51,7 @@ import {
   FixedExpenseItem,
   BankExpenseItem,
   ClientBillingItem,
+  YearEndWithdrawalItem,
   parseExcelOrCsvFile,
   importSalariesFromRows,
   importClientsFromRows,
@@ -303,6 +304,14 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
     profitability,
     unassignedEmployees,
     isSacMonth,
+    isDecember,
+    totalYearEndWithdrawals,
+    paidYearEndWithdrawalsAmount,
+    paidYearEndWithdrawalsCount,
+    pendingYearEndWithdrawalsAmount,
+    pendingYearEndWithdrawalsCount,
+    operatingNetMargin,
+    operatingNetMarginPercent,
     totalIncome,
     totalSacReceipt,
     totalSacExtra,
@@ -875,6 +884,67 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
   }, [profitability, profitabilitySearch]);
 
   // -------------------------------------------------------------
+  // 6. RETIRO DE FIN DE AÑO / DISTRIBUCIÓN SOCIETARIA (SOLO DICIEMBRE)
+  // -------------------------------------------------------------
+  const yearEndWithdrawalsList = sheetsData.yearEndWithdrawals || [];
+
+  const handleAddYearEndWithdrawal = () => {
+    if (isReadOnly || !isDecember) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const defaultDate = today.startsWith(currentPeriod) ? today : `${currentPeriod}-20`;
+    const newItem: YearEndWithdrawalItem = {
+      id: `ret-${currentPeriod}-${Date.now()}`,
+      concept: `Retiro de Fin de Año #${yearEndWithdrawalsList.length + 1}`,
+      amount: 0,
+      date: defaultDate,
+      status: 'PENDIENTE',
+      notes: '',
+      updatedAt: Date.now(),
+    };
+    updateAndSaveData({
+      ...sheetsData,
+      yearEndWithdrawals: [...yearEndWithdrawalsList, newItem],
+    });
+    if (onNotify) onNotify('Fila de Retiro de Fin de Año agregada en Resumen General.');
+  };
+
+  const handleYearEndWithdrawalChange = (
+    index: number,
+    field: keyof YearEndWithdrawalItem,
+    value: string | number
+  ) => {
+    if (isReadOnly) return;
+    const updated = [...yearEndWithdrawalsList];
+    const item = { ...updated[index] };
+    if (field === 'concept') {
+      item.concept = String(value);
+    } else if (field === 'date') {
+      item.date = String(value);
+    } else if (field === 'amount') {
+      item.amount = Math.max(0, parseFloat(String(value)) || 0);
+    } else if (field === 'status') {
+      item.status = value as 'PAGADO' | 'PENDIENTE';
+    } else if (field === 'notes') {
+      item.notes = String(value);
+    }
+    item.updatedAt = Date.now();
+    updated[index] = item;
+    updateAndSaveData({ ...sheetsData, yearEndWithdrawals: updated });
+    if (field === 'status' && onNotify) {
+      onNotify(`Retiro "${item.concept || 'Fin de Año'}" marcado como ${value}.`);
+    }
+  };
+
+  const handleDeleteYearEndWithdrawal = (index: number) => {
+    if (isReadOnly) return;
+    const target = yearEndWithdrawalsList[index];
+    if (!window.confirm(`¿Eliminar el retiro "${target?.concept || 'Sin concepto'}"?`)) return;
+    const updated = yearEndWithdrawalsList.filter((_, i) => i !== index);
+    updateAndSaveData({ ...sheetsData, yearEndWithdrawals: updated });
+    if (onNotify) onNotify('Registro de Retiro de Fin de Año eliminado.');
+  };
+
+  // -------------------------------------------------------------
   // RESET PLANILLAS A 0 (ZERO-OUT SHEETS)
   // -------------------------------------------------------------
   const handleConfirmResetToZero = () => {
@@ -1247,11 +1317,23 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                 {formatCurrencyARS(totalAllCosts)}
               </span>
             </div>
+            {isDecember && totalYearEndWithdrawals > 0 && (
+              <div className="flex items-center justify-between text-amber-300 pt-0.5 border-t border-amber-900/40 mt-0.5">
+                <span className="font-semibold">Retiro Fin de Año (Dic):</span>
+                <span className="font-bold">- {formatCurrencyARS(totalYearEndWithdrawals)}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between text-slate-400">
-              <span>Resultado Operativo:</span>
-              <span className={globalNetMargin >= 0 ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'}>
-                {globalNetMargin >= 0 ? 'Superávit C-Level' : 'Déficit Operativo'}
-              </span>
+              <span>{isDecember && totalYearEndWithdrawals > 0 ? 'Margen Operativo Pre-Retiro:' : 'Resultado Operativo:'}</span>
+              {isDecember && totalYearEndWithdrawals > 0 ? (
+                <span className="text-sky-300 font-bold">
+                  {formatCurrencyARS(operatingNetMargin)} ({operatingNetMarginPercent}%)
+                </span>
+              ) : (
+                <span className={globalNetMargin >= 0 ? 'text-emerald-400 font-bold' : 'text-red-400 font-bold'}>
+                  {globalNetMargin >= 0 ? 'Superávit C-Level' : 'Déficit Operativo'}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -3265,19 +3347,37 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
               </h3>
 
               <div className="space-y-2.5 font-mono text-xs">
-                {generalSummary.map((item, idx) => (
-                  <div
-                    key={item.concept}
-                    className={`flex items-center justify-between p-3 rounded-xl border ${
-                      idx === generalSummary.length - 1
-                        ? 'bg-emerald-950/40 border-emerald-700/60 font-bold text-emerald-300'
-                        : 'bg-[#151923] border-[#22293a] text-slate-300'
-                    }`}
-                  >
-                    <span className="font-sans font-semibold">{item.concept}</span>
-                    <span className="text-sm font-bold">{formatCurrencyARS(item.amount)}</span>
-                  </div>
-                ))}
+                {generalSummary.map((item, idx) => {
+                  const isFinal = idx === generalSummary.length - 1;
+                  const isWithdrawalRow = item.concept.toLowerCase().includes('retiro de fin de año');
+                  const isOpMarginRow = item.concept.toLowerCase().includes('margen operativo');
+                  return (
+                    <div
+                      key={item.concept}
+                      className={`flex items-center justify-between gap-2 p-3 rounded-xl border ${
+                        isFinal
+                          ? item.amount >= 0
+                            ? 'bg-emerald-950/40 border-emerald-700/60 font-bold text-emerald-300'
+                            : 'bg-red-950/40 border-red-700/60 font-bold text-red-300'
+                          : isWithdrawalRow
+                          ? 'bg-amber-950/35 border-amber-700/60 text-amber-200'
+                          : isOpMarginRow
+                          ? 'bg-sky-950/30 border-sky-800/60 text-sky-200'
+                          : 'bg-[#151923] border-[#22293a] text-slate-300'
+                      }`}
+                    >
+                      <div>
+                        <span className="font-sans font-semibold block">{item.concept}</span>
+                        {item.notes && (
+                          <span className="text-[10px] text-slate-400 font-sans block mt-0.5">{item.notes}</span>
+                        )}
+                      </div>
+                      <span className="text-sm font-bold shrink-0">
+                        {item.amount < 0 ? `- ${formatCurrencyARS(Math.abs(item.amount))}` : formatCurrencyARS(item.amount)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -3313,13 +3413,277 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
               </div>
 
               <div className="mt-4 pt-3 border-t border-[#1e2538] flex items-center justify-between text-xs">
-                <span className="text-slate-400 font-sans">Margen Neto Libre Calculado:</span>
-                <span className="text-sm font-black font-mono text-emerald-400">
+                <span className="text-slate-400 font-sans">
+                  {isDecember ? 'Margen Neto Final (Tras Retiro Anual):' : 'Margen Neto Libre Calculado:'}
+                </span>
+                <span className={`text-sm font-black font-mono ${globalNetMargin >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {globalNetMarginPercent}% ({formatCurrencyARS(globalNetMargin)})
                 </span>
               </div>
             </div>
           </div>
+
+          {/* ============================================================== */}
+          {/* BLOQUE EXCLUSIVO DICIEMBRE: RETIRO DE FIN DE AÑO / DISTRIBUCIÓN SOCIETARIA */}
+          {/* ============================================================== */}
+          {isDecember && (
+            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#161724] via-[#171a29] to-[#131722] border border-amber-500/45 shadow-xl space-y-4">
+              {/* Header */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-amber-500/20 pb-3.5">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/50">
+                      Exclusivo Diciembre
+                    </span>
+                    <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5">
+                      <DollarSign className="w-4 h-4 text-amber-400" />
+                      <span>Retiro de Fin de Año / Distribución Societaria</span>
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-300 mt-1 max-w-3xl">
+                    Registra aquí el retiro anual de la sociedad (como monto único o desglosado por socio). El monto ingresado se descuenta directamente del <strong>Margen Neto Final</strong> de {formatPeriodName(currentPeriod)} sin distorsionar la rentabilidad operativa de los clientes, y no se arrastra a Enero.
+                  </p>
+                </div>
+
+                {!isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={handleAddYearEndWithdrawal}
+                    className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs shadow-lg transition-all cursor-pointer active:scale-95 shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>+ Agregar Retiro</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Ecuación Visual del Impacto en Margen Neto */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="p-3.5 rounded-xl bg-[#0f1420] border border-sky-800/50">
+                  <span className="text-[10px] font-bold uppercase text-sky-400 block">
+                    1. Margen Operativo (Antes de Retiro)
+                  </span>
+                  <div className="text-lg font-black font-mono text-sky-200 mt-0.5">
+                    {formatCurrencyARS(operatingNetMargin)}
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {operatingNetMarginPercent}% sobre facturación neta
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-xl bg-[#0f1420] border border-amber-700/60">
+                  <span className="text-[10px] font-bold uppercase text-amber-400 block">
+                    2. − Retiro de Fin de Año (Diciembre)
+                  </span>
+                  <div className="text-lg font-black font-mono text-amber-300 mt-0.5">
+                    - {formatCurrencyARS(totalYearEndWithdrawals)}
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Pagado: {formatCurrencyARS(paidYearEndWithdrawalsAmount)} ({paidYearEndWithdrawalsCount}) · Pend.:{' '}
+                    {formatCurrencyARS(pendingYearEndWithdrawalsAmount)} ({pendingYearEndWithdrawalsCount})
+                  </span>
+                </div>
+
+                <div
+                  className={`p-3.5 rounded-xl bg-[#0f1420] border ${
+                    globalNetMargin >= 0 ? 'border-emerald-600/60' : 'border-red-600/60'
+                  }`}
+                >
+                  <span
+                    className={`text-[10px] font-bold uppercase block ${
+                      globalNetMargin >= 0 ? 'text-emerald-400' : 'text-red-400'
+                    }`}
+                  >
+                    3. = Margen Neto Final Consolidado
+                  </span>
+                  <div
+                    className={`text-lg font-black font-mono mt-0.5 ${
+                      globalNetMargin >= 0 ? 'text-emerald-300' : 'text-red-300'
+                    }`}
+                  >
+                    {formatCurrencyARS(globalNetMargin)}
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {globalNetMarginPercent}% neto libre final
+                  </span>
+                </div>
+              </div>
+
+              {/* Tabla Editable de Retiros */}
+              <div className="overflow-x-auto rounded-xl border border-[#252e42] bg-[#10141f]">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#161c2b] border-b border-[#263046] text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                      <th className="py-2.5 px-3 text-center w-10">#</th>
+                      <th className="py-2.5 px-3 min-w-[220px]">Concepto / Socio</th>
+                      <th className="py-2.5 px-3 min-w-[135px]">Fecha</th>
+                      <th className="py-2.5 px-3 text-right min-w-[155px] text-amber-300">Monto ($ ARS)</th>
+                      <th className="py-2.5 px-3 text-center min-w-[115px]">Estado</th>
+                      <th className="py-2.5 px-3 min-w-[200px]">Observaciones</th>
+                      {!isReadOnly && <th className="py-2.5 px-2 text-center w-28">Acciones</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1e2536]">
+                    {yearEndWithdrawalsList.length === 0 ? (
+                      <tr>
+                        <td colSpan={isReadOnly ? 6 : 7} className="py-7 px-4 text-center text-slate-400 text-xs">
+                          No hay retiros de fin de año cargados para {formatPeriodName(currentPeriod)}.
+                          {!isReadOnly && (
+                            <>
+                              {' '}Presiona <strong className="text-amber-300">+ Agregar Retiro</strong> para registrar el monto.
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ) : (
+                      yearEndWithdrawalsList.map((w, idx) => (
+                        <tr key={w.id} className="hover:bg-[#161c2a]/70 transition-colors">
+                          <td className="py-2 px-3 text-center font-mono text-slate-500">{idx + 1}</td>
+                          <td className="py-2 px-3">
+                            <input
+                              type="text"
+                              disabled={isReadOnly}
+                              value={w.concept}
+                              onChange={(e) => handleYearEndWithdrawalChange(idx, 'concept', e.target.value)}
+                              placeholder="Ej: Retiro Anual Societario / Socio..."
+                              className="w-full bg-[#161c28] disabled:bg-transparent border border-[#27324a] disabled:border-transparent focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-2 px-3">
+                            <input
+                              type="date"
+                              disabled={isReadOnly}
+                              value={w.date || ''}
+                              onChange={(e) => handleYearEndWithdrawalChange(idx, 'date', e.target.value)}
+                              className="w-full bg-[#161c28] disabled:bg-transparent border border-[#27324a] disabled:border-transparent focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-mono focus:outline-none"
+                            />
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <div className="relative">
+                              <span className="absolute left-2.5 top-1.5 text-amber-400/70 text-xs font-mono">$</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1000"
+                                disabled={isReadOnly}
+                                value={w.amount}
+                                onChange={(e) => handleYearEndWithdrawalChange(idx, 'amount', e.target.value)}
+                                className="w-full bg-[#161c28] disabled:bg-transparent border border-amber-700/50 disabled:border-transparent focus:border-amber-400 rounded-lg pl-6 pr-2.5 py-1.5 text-xs text-amber-300 text-right font-mono font-bold focus:outline-none"
+                              />
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-center">
+                            <button
+                              type="button"
+                              disabled={isReadOnly}
+                              onClick={() =>
+                                handleYearEndWithdrawalChange(idx, 'status', w.status === 'PAGADO' ? 'PENDIENTE' : 'PAGADO')
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-transform active:scale-95 ${
+                                w.status === 'PAGADO'
+                                  ? 'bg-emerald-950 text-emerald-300 border border-emerald-600'
+                                  : 'bg-amber-950 text-amber-300 border border-amber-700'
+                              }`}
+                            >
+                              {w.status === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'}
+                            </button>
+                          </td>
+                          <td className="py-2 px-3">
+                            <input
+                              type="text"
+                              disabled={isReadOnly}
+                              value={w.notes || ''}
+                              onChange={(e) => handleYearEndWithdrawalChange(idx, 'notes', e.target.value)}
+                              placeholder="Observaciones opcionales..."
+                              className="w-full bg-[#161c28] disabled:bg-transparent border border-[#27324a] disabled:border-transparent focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-slate-300 focus:outline-none"
+                            />
+                          </td>
+                          {!isReadOnly && (
+                            <td className="py-2 px-2 text-center">
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleManualSaveToCloud(
+                                      `Gerencia General guardó el Retiro de Fin de Año "${w.concept || 'Societario'}"`
+                                    )
+                                  }
+                                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-900/60 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-600/60 font-bold text-[10px] transition-all cursor-pointer active:scale-95"
+                                  title="Guardar este retiro en la nube"
+                                >
+                                  <Save className="w-3.5 h-3.5" />
+                                  <span>Guardar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteYearEndWithdrawal(idx)}
+                                  className="p-1.5 rounded text-slate-500 hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
+                                  title="Eliminar retiro"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                  {yearEndWithdrawalsList.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-[#151a26] border-t-2 border-amber-600/40 font-mono font-bold text-xs">
+                        <td colSpan={3} className="py-2.5 px-3 text-amber-200 uppercase font-sans">
+                          TOTAL RETIRO DE FIN DE AÑO ({yearEndWithdrawalsList.length})
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-amber-300 text-sm">
+                          - {formatCurrencyARS(totalYearEndWithdrawals)}
+                        </td>
+                        <td colSpan={isReadOnly ? 2 : 3} className="py-2.5 px-3 text-[11px] font-sans text-slate-400">
+                          {paidYearEndWithdrawalsCount} pagado(s) · {pendingYearEndWithdrawalsCount} pendiente(s)
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+
+              {!isReadOnly && (
+                <div className="pt-2 border-t border-amber-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs text-slate-300">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>
+                      Al finalizar la carga del retiro anual, presiona <strong>Guardar Información en la Nube</strong> para asegurar el respaldo.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleManualSaveToCloud(`Gerencia General guardó los Retiros de Fin de Año (${currentPeriod})`)
+                    }
+                    disabled={saveStatus === 'saving'}
+                    className="flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs border border-emerald-400/80 shadow-lg transition-all cursor-pointer active:scale-95 shrink-0"
+                  >
+                    {saveStatus === 'saving' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Guardando en la nube...</span>
+                      </>
+                    ) : saveStatus === 'saved' && !hasUnsavedChanges ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-white" />
+                        <span>✓ Guardado en la Nube {lastSavedAt ? `(${lastSavedAt})` : ''}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4" />
+                        <span>Guardar Información en la Nube</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
