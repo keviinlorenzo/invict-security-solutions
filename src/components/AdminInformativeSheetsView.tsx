@@ -63,7 +63,7 @@ import {
 import {
   VacationItem,
   VacationStatus,
-  canAccessVacations,
+  canEditVacations,
   formatVacationDateAR,
   getVacationReturnDateISO,
   isVacationActiveToday,
@@ -383,7 +383,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   currentPeriod,
   onPeriodChange,
 }) => {
-  const canSeeAndEditVacations = canAccessVacations(currentPersona);
+  const canEditVacaciones = canEditVacations(currentPersona);
 
   const [activeSheet, setActiveSheet] = useState<
     'sin_disep' | 'debe_uniforme' | 'informes_clientes' | 'contratos' | 'liquidaciones_finales' | 'cheques' | 'vacaciones'
@@ -391,7 +391,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
     try {
       const requested = sessionStorage.getItem('invict_open_informative_sheet');
       if (
-        (requested === 'vacaciones' && canSeeAndEditVacations) ||
+        requested === 'vacaciones' ||
         requested === 'cheques' ||
         requested === 'liquidaciones_finales' ||
         requested === 'contratos' ||
@@ -409,16 +409,10 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   });
 
   useEffect(() => {
-    if (activeSheet === 'vacaciones' && !canSeeAndEditVacations) {
-      setActiveSheet('informes_clientes');
-    }
-  }, [activeSheet, canSeeAndEditVacations]);
-
-  useEffect(() => {
     const handleSheetSwitch = (e: Event) => {
       const targetSheet = (e as CustomEvent<string>)?.detail;
       if (
-        (targetSheet === 'vacaciones' && canSeeAndEditVacations) ||
+        targetSheet === 'vacaciones' ||
         targetSheet === 'cheques' ||
         targetSheet === 'liquidaciones_finales' ||
         targetSheet === 'contratos' ||
@@ -431,7 +425,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
     };
     window.addEventListener('invict_select_informative_sheet', handleSheetSwitch);
     return () => window.removeEventListener('invict_select_informative_sheet', handleSheetSwitch);
-  }, [canSeeAndEditVacations]);
+  }, []);
   const [contractsCount, setContractsCount] = useState(() => getFixedTermContracts().length);
   const [gerencialClients, setGerencialClients] = useState<string[]>(() =>
     getGerencialClientsList(currentPeriod || DEFAULT_PERIOD)
@@ -553,7 +547,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       : activeSheet === 'cheques'
       ? canEditCheques
       : activeSheet === 'vacaciones'
-      ? canSeeAndEditVacations
+      ? canEditVacaciones
       : canEditAdmin;
 
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -1068,7 +1062,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
     onNotify?.(`Cheque N° ${target?.checkNumber || ''} eliminado de la planilla.`);
   };
 
-  // --- Handlers: VACACIONES (Exclusivo RR.HH. Tamara, Gerencia y Operaciones Marianela) ---
+  // --- Handlers: VACACIONES (Edición exclusiva RR.HH. Tamara, Gerencia y Operaciones Marianela; resto solo lectura) ---
   const vacationsList = sheetsData.vacaciones || [];
 
   const activeTodayVacationsCount = useMemo(
@@ -1077,19 +1071,19 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   );
 
   const handleOpenNewVacationModal = () => {
-    if (!canSeeAndEditVacations) return;
+    if (!canEditVacaciones) return;
     setEditingVacation(null);
     setIsVacationModalOpen(true);
   };
 
   const handleOpenEditVacationModal = (item: VacationItem) => {
-    if (!canSeeAndEditVacations) return;
+    if (!canEditVacaciones) return;
     setEditingVacation(item);
     setIsVacationModalOpen(true);
   };
 
   const handleSaveVacation = (payload: Omit<VacationItem, 'id'>, editingId?: string | null) => {
-    if (!canSeeAndEditVacations) return;
+    if (!canEditVacaciones) return;
     const nowMs = Date.now();
     const todayAr = new Date().toLocaleDateString('es-AR');
     const safeDays = calculateVacationDays(payload.startDate, payload.endDate);
@@ -1133,7 +1127,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   };
 
   const handleCycleVacationStatus = (id: string) => {
-    if (!canSeeAndEditVacations) return;
+    if (!canEditVacaciones) return;
     const cycle: VacationStatus[] = ['Pendiente', 'Programada', 'En Curso', 'Finalizada'];
     const nextList = vacationsList.map((v) => {
       if (v.id !== id) return v;
@@ -1156,7 +1150,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
   };
 
   const handleDeleteVacation = (id: string) => {
-    if (!canSeeAndEditVacations) return;
+    if (!canEditVacaciones) return;
     const target = vacationsList.find((v) => v.id === id);
     if (!window.confirm(`¿Deseas eliminar el registro de vacaciones de "${target?.fullName || 'Colaborador'}"?`)) return;
     const nextList = vacationsList.filter((v) => v.id !== id);
@@ -1777,10 +1771,17 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
 
             {/* Indicador dinámico de permisos según la planilla activa */}
             {activeSheet === 'vacaciones' ? (
-              <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-teal-950/80 text-teal-300 border border-teal-600/70 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="w-3 h-3 text-teal-400" />
-                Acceso Exclusivo Habilitado (RR.HH. · Operaciones · Gerencia)
-              </span>
+              canEditVacaciones ? (
+                <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-teal-950/80 text-teal-300 border border-teal-600/70 rounded-full flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 text-teal-400" />
+                  Modo Edición Habilitado (RR.HH. · Operaciones · Gerencia)
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-amber-950/80 text-amber-300 border border-amber-700/60 rounded-full flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-amber-400" />
+                  Modo Solo Lectura (Solo RR.HH., Operaciones y Gerencia pueden editar)
+                </span>
+              )
             ) : activeSheet === 'cheques' ? (
               canEditCheques ? (
                 <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase bg-lime-950/80 text-lime-300 border border-lime-700/60 rounded-full flex items-center gap-1">
@@ -1862,7 +1863,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
           </h2>
           <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
             {activeSheet === 'vacaciones'
-              ? 'Registro de vacaciones del personal (exclusivo RR.HH., Operaciones y Gerencia): colaborador, objetivo asignado, fechas con cálculo automático de días corridos, estado y observaciones. Se reflejan en el Calendario en color turquesa.'
+              ? 'Registro de vacaciones del personal (edición exclusiva RR.HH., Operaciones y Gerencia; visualización habilitada para todos los puestos): colaborador, objetivo asignado, fechas con cálculo automático de días corridos, estado y observaciones. Se reflejan en el Calendario en color turquesa.'
               : activeSheet === 'cheques'
               ? 'Registro numerado y ordenable de cheques emitidos: número correlativo editable, valor, fecha de pago, descripción y estado (Pagado / Pendiente). BONO alerta día a día desde 5 días antes del vencimiento y figuran destacados en el calendario de Gerencia y Administración.'
               : activeSheet === 'liquidaciones_finales'
@@ -1939,7 +1940,7 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
             </button>
           )}
 
-          {activeSheet === 'vacaciones' && canSeeAndEditVacations && (
+          {activeSheet === 'vacaciones' && canEditVacaciones && (
             <button
               onClick={handleOpenNewVacationModal}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-black font-black text-xs shadow-lg transition-all cursor-pointer active:scale-95"
@@ -2094,35 +2095,33 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
             )}
           </button>
 
-          {/* TAB 7: VACACIONES (acceso exclusivo RR.HH. Tamara, Gerencia y Operaciones Marianela) */}
-          {canSeeAndEditVacations && (
-            <button
-              onClick={() => setActiveSheet('vacaciones')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer border ${
-                activeSheet === 'vacaciones'
-                  ? 'bg-teal-500 text-black border-teal-400 shadow-lg shadow-teal-950/40'
-                  : 'bg-[#121620] text-slate-300 border-[#22293b] hover:bg-[#192030]'
+          {/* TAB 7: VACACIONES (edición RR.HH. Tamara, Gerencia y Operaciones Marianela; resto solo lectura) */}
+          <button
+            onClick={() => setActiveSheet('vacaciones')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-black transition-all cursor-pointer border ${
+              activeSheet === 'vacaciones'
+                ? 'bg-teal-500 text-black border-teal-400 shadow-lg shadow-teal-950/40'
+                : 'bg-[#121620] text-slate-300 border-[#22293b] hover:bg-[#192030]'
+            }`}
+          >
+            <Palmtree className="w-4 h-4" />
+            <span>7. VACACIONES</span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
+                activeSheet === 'vacaciones' ? 'bg-black/25 text-black font-black' : 'bg-black/30 text-white'
               }`}
             >
-              <Palmtree className="w-4 h-4" />
-              <span>7. VACACIONES</span>
+              {vacationsList.length}
+            </span>
+            {activeTodayVacationsCount > 0 && (
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${
-                  activeSheet === 'vacaciones' ? 'bg-black/25 text-black font-black' : 'bg-black/30 text-white'
-                }`}
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-teal-950 text-teal-200 border border-teal-400/70"
+                title={`${activeTodayVacationsCount} persona(s) de vacaciones hoy`}
               >
-                {vacationsList.length}
+                {activeTodayVacationsCount} hoy
               </span>
-              {activeTodayVacationsCount > 0 && (
-                <span
-                  className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-teal-950 text-teal-200 border border-teal-400/70"
-                  title={`${activeTodayVacationsCount} persona(s) de vacaciones hoy`}
-                >
-                  {activeTodayVacationsCount} hoy
-                </span>
-              )}
-            </button>
-          )}
+            )}
+          </button>
         </div>
 
         {/* Search & Month Controls */}
@@ -2186,12 +2185,13 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
       </div>
 
       {/* ========================================================================= */}
-      {/* PLANILLA 7: VACACIONES (EXCLUSIVO RR.HH. TAMARA, GERENCIA Y OPERACIONES)  */}
+      {/* PLANILLA 7: VACACIONES (EDITA RR.HH. TAMARA, GERENCIA Y OPERACIONES; RESTO SOLO LECTURA) */}
       {/* ========================================================================= */}
-      {activeSheet === 'vacaciones' && canSeeAndEditVacations && (
+      {activeSheet === 'vacaciones' && (
         <div className="space-y-4">
           <VacationsSheetPanel
             vacations={vacationsList}
+            canEdit={canEditVacaciones}
             gerencialClients={gerencialClients}
             selectedPeriod={selectedPeriod}
             searchTerm={searchTerm}
@@ -2209,37 +2209,39 @@ export const AdminInformativeSheetsView: React.FC<AdminInformativeSheetsViewProp
             onSortChange={setSortedVisibleVacations}
           />
 
-          <div className="p-4 rounded-2xl bg-[#121620] border border-[#22293b] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-slate-300">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>
-                Al terminar de cargar o actualizar vacaciones, presiona <strong>Guardar Información en la Nube</strong> para asegurar el respaldo inmediato.
-              </span>
+          {canEditVacaciones && (
+            <div className="p-4 rounded-2xl bg-[#121620] border border-[#22293b] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  Al terminar de cargar o actualizar vacaciones, presiona <strong>Guardar Información en la Nube</strong> para asegurar el respaldo inmediato.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleManualSaveToCloud()}
+                disabled={saveStatus === 'saving'}
+                className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs border border-emerald-400/80 shadow-lg transition-all cursor-pointer active:scale-95 shrink-0"
+              >
+                {saveStatus === 'saving' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Guardando en la nube...</span>
+                  </>
+                ) : saveStatus === 'saved' && !hasUnsavedChanges ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-white" />
+                    <span>✓ Guardado en la Nube {lastSavedAt ? `(${lastSavedAt})` : ''}</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" />
+                    <span>Guardar Información en la Nube</span>
+                  </>
+                )}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => handleManualSaveToCloud()}
-              disabled={saveStatus === 'saving'}
-              className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs border border-emerald-400/80 shadow-lg transition-all cursor-pointer active:scale-95 shrink-0"
-            >
-              {saveStatus === 'saving' ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Guardando en la nube...</span>
-                </>
-              ) : saveStatus === 'saved' && !hasUnsavedChanges ? (
-                <>
-                  <CheckCircle2 className="w-4 h-4 text-white" />
-                  <span>✓ Guardado en la Nube {lastSavedAt ? `(${lastSavedAt})` : ''}</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>Guardar Información en la Nube</span>
-                </>
-              )}
-            </button>
-          </div>
+          )}
         </div>
       )}
 

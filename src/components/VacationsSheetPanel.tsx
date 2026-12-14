@@ -42,6 +42,7 @@ export type VacationSortField =
 
 interface VacationsSheetPanelProps {
   vacations: VacationItem[];
+  canEdit: boolean;
   gerencialClients: string[];
   selectedPeriod: string;
   searchTerm: string;
@@ -64,6 +65,7 @@ const SPECIAL_OBJECTIVES = [
 
 export const VacationsSheetPanel: React.FC<VacationsSheetPanelProps> = ({
   vacations,
+  canEdit,
   gerencialClients,
   selectedPeriod,
   searchTerm,
@@ -298,6 +300,7 @@ export const VacationsSheetPanel: React.FC<VacationsSheetPanelProps> = ({
 
   const handleSubmitModal = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) return;
     if (!formFullName.trim()) {
       alert('Por favor ingresa el Apellido y Nombre del colaborador.');
       return;
@@ -586,7 +589,7 @@ export const VacationsSheetPanel: React.FC<VacationsSheetPanelProps> = ({
                   </button>
                 </th>
                 <th className="py-2.5 px-3 min-w-[220px]">Observaciones</th>
-                <th className="py-2.5 px-2.5 text-center w-24">Acciones</th>
+                {canEdit && <th className="py-2.5 px-2.5 text-center w-24">Acciones</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1e2433]">
@@ -640,59 +643,77 @@ export const VacationsSheetPanel: React.FC<VacationsSheetPanelProps> = ({
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => onCycleStatus(item.id)}
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer transition-transform active:scale-95 ${getStatusBadgeStyle(
-                          item.status
-                        )}`}
-                        title="Clic para cambiar estado (Pendiente → Programada → En Curso → Finalizada)"
-                      >
-                        {item.status}
-                      </button>
+                      {canEdit ? (
+                        <button
+                          type="button"
+                          onClick={() => onCycleStatus(item.id)}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-black border cursor-pointer transition-transform active:scale-95 ${getStatusBadgeStyle(
+                            item.status
+                          )}`}
+                          title="Clic para cambiar estado (Pendiente → Programada → En Curso → Finalizada)"
+                        >
+                          {item.status}
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-block px-2.5 py-1 rounded-full text-[10px] font-black border ${getStatusBadgeStyle(
+                            item.status
+                          )}`}
+                        >
+                          {item.status}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-3 text-slate-300 text-xs max-w-[260px]">
                       {item.observations || <span className="text-slate-500 italic">Sin observaciones</span>}
                     </td>
-                    <td className="py-2.5 px-2 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onOpenEditModal(item)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-teal-950/50 transition cursor-pointer"
-                          title="Editar vacación"
-                        >
-                          <Edit2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteVacation(item.id)}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-950/40 transition cursor-pointer"
-                          title="Eliminar registro"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
+                    {canEdit && (
+                      <td className="py-2.5 px-2 text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onOpenEditModal(item)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-teal-950/50 transition cursor-pointer"
+                            title="Editar vacación"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteVacation(item.id)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-950/40 transition cursor-pointer"
+                            title="Eliminar registro"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
 
               {visibleRows.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-400 text-xs space-y-2">
+                  <td colSpan={canEdit ? 9 : 8} className="py-10 text-center text-slate-400 text-xs space-y-2">
                     <Palmtree className="w-8 h-8 text-teal-500/40 mx-auto" />
                     <p>
                       No hay vacaciones registradas para el filtro seleccionado.
                     </p>
-                    <button
-                      type="button"
-                      onClick={onOpenNewModal}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-black font-black text-xs cursor-pointer transition"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Cargar Primera Vacación</span>
-                    </button>
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        onClick={onOpenNewModal}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-black font-black text-xs cursor-pointer transition"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Cargar Primera Vacación</span>
+                      </button>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        Solo Recursos Humanos (Tamara), Operaciones (Marianela) y Gerencia pueden registrar o modificar vacaciones.
+                      </p>
+                    )}
                   </td>
                 </tr>
               )}
@@ -702,7 +723,7 @@ export const VacationsSheetPanel: React.FC<VacationsSheetPanelProps> = ({
       </div>
 
       {/* Add / Edit Vacation Modal */}
-      {isModalOpen && (
+      {isModalOpen && canEdit && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
           onClick={onCloseModal}

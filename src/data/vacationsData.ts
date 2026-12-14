@@ -38,10 +38,11 @@ export interface VacationCalendarEvent {
 const STORAGE_KEY_ADMIN_SHEETS = 'invict_admin_informative_sheets';
 
 /**
- * Permiso estricto para la planilla de VACACIONES y su visualización en el calendario:
+ * Permiso de EDICIÓN para la planilla de VACACIONES:
  * ÚNICAMENTE RR.HH. (Tamara), Gerencia General y Operaciones (Marianela).
+ * El resto de los usuarios puede visualizar la planilla en modo solo lectura.
  */
-export function canAccessVacations(persona?: UserPersona | null): boolean {
+export function canEditVacations(persona?: UserPersona | null): boolean {
   if (!persona) return false;
   const dept = (persona.department || '').toUpperCase();
   const prof = (persona.profileType || '').toLowerCase();
@@ -78,6 +79,9 @@ export function canAccessVacations(persona?: UserPersona | null): boolean {
 
   return false;
 }
+
+/** Alias de compatibilidad hacia atrás para permiso de edición de Vacaciones */
+export const canAccessVacations = canEditVacations;
 
 /**
  * Calcula automáticamente la cantidad de días corridos (inclusivo) entre startDate y endDate.
@@ -181,13 +185,13 @@ export function getVacationsList(): VacationItem[] {
 
 /**
  * Genera los eventos diarios de vacaciones para el Calendario.
- * Devuelve [] automáticamente si el usuario no es RR.HH. (Tamara), Gerencia u Operaciones (Marianela).
+ * Visible para todos los usuarios (solo lectura en Calendario; edición reservada a RR.HH., Operaciones y Gerencia).
  */
 export function getVacationCalendarEventsForPersona(
   persona?: UserPersona | null,
   targetPeriod?: string
 ): VacationCalendarEvent[] {
-  if (!canAccessVacations(persona)) return [];
+  if (!persona) return [];
   const list = getVacationsList();
   const events: VacationCalendarEvent[] = [];
 

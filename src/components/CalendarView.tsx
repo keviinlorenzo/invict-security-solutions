@@ -18,7 +18,7 @@ import {
 } from '../data/chequesData';
 import {
   getVacationCalendarEventsForPersona,
-  canAccessVacations,
+  canEditVacations,
   formatVacationDateAR,
   VacationCalendarEvent,
 } from '../data/vacationsData';
@@ -233,8 +233,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     return chequesByDay[selectedDayDate] || [];
   }, [selectedDayDate, chequesByDay]);
 
-  // Vacaciones del personal: visibles ÚNICAMENTE para RR.HH. (Tamara), Gerencia y Operaciones (Marianela)
-  const canSeeVacationsOnCalendar = canAccessVacations(currentPersona);
+  // Vacaciones del personal: visibles para todos en el calendario en color turquesa (edición solo RR.HH., Gerencia y Operaciones)
+  const canSeeVacationsOnCalendar = Boolean(currentPersona);
   const [vacationEvents, setVacationEvents] = useState<VacationCalendarEvent[]>(() =>
     getVacationCalendarEventsForPersona(currentPersona, currentPeriod || DEFAULT_PERIOD)
   );
@@ -629,8 +629,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       )}
 
-      {/* Leyenda diferenciada de Vacaciones del Personal (Solo RR.HH., Operaciones y Gerencia) */}
-      {canSeeVacationsOnCalendar && (
+      {/* Leyenda diferenciada de Vacaciones del Personal */}
+      {canSeeVacationsOnCalendar && (canEditVacations(currentPersona) || monthUniqueVacationsCount > 0) && (
         <div className="px-3.5 py-2.5 bg-teal-950/30 border border-teal-500/45 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-950/90 border border-teal-400/70 text-teal-200 font-black text-[11px]">
