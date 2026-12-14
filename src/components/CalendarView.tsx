@@ -16,6 +16,12 @@ import {
   ChequeCalendarEvent,
   CHEQUES_ALERT_WINDOW_DAYS,
 } from '../data/chequesData';
+import {
+  getVacationCalendarEventsForPersona,
+  canAccessVacations,
+  formatVacationDateAR,
+  VacationCalendarEvent,
+} from '../data/vacationsData';
 import { ADMIN_SHEETS_MUTATION_EVENT } from '../utils/informesMetricsService';
 import { subscribeToCloudSync } from '../utils/cloudSyncService';
 import {
@@ -38,7 +44,8 @@ import {
   Flame,
   UserCheck,
   Lock,
-  Banknote
+  Banknote,
+  Palmtree
 } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { InvictLogo } from './InvictLogo';
@@ -225,6 +232,47 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     if (!selectedDayDate) return [];
     return chequesByDay[selectedDayDate] || [];
   }, [selectedDayDate, chequesByDay]);
+
+  // Vacaciones del personal: visibles ÚNICAMENTE para RR.HH. (Tamara), Gerencia y Operaciones (Marianela)
+  const canSeeVacationsOnCalendar = canAccessVacations(currentPersona);
+  const [vacationEvents, setVacationEvents] = useState<VacationCalendarEvent[]>(() =>
+    getVacationCalendarEventsForPersona(currentPersona, currentPeriod || DEFAULT_PERIOD)
+  );
+  useEffect(() => {
+    const refreshVacations = () =>
+      setVacationEvents(getVacationCalendarEventsForPersona(currentPersona, currentPeriod || DEFAULT_PERIOD));
+    refreshVacations();
+    window.addEventListener(ADMIN_SHEETS_MUTATION_EVENT, refreshVacations);
+    window.addEventListener('storage', refreshVacations);
+    const unsub = subscribeToCloudSync(refreshVacations);
+    return () => {
+      window.removeEventListener(ADMIN_SHEETS_MUTATION_EVENT, refreshVacations);
+      window.removeEventListener('storage', refreshVacations);
+      unsub();
+    };
+  }, [currentPersona, currentPeriod]);
+
+  const vacationsByDay = useMemo(() => {
+    const map: Record<string, VacationCalendarEvent[]> = {};
+    vacationEvents.forEach((v) => {
+      (map[v.date] = map[v.date] || []).push(v);
+    });
+    return map;
+  }, [vacationEvents]);
+
+  const monthUniqueVacationsCount = useMemo(() => {
+    const ids = new Set<string>();
+    const periodPrefix = currentPeriod || DEFAULT_PERIOD;
+    vacationEvents.forEach((v) => {
+      if ((v.date || '').startsWith(periodPrefix)) ids.add(v.vacationId);
+    });
+    return ids.size;
+  }, [vacationEvents, currentPeriod]);
+
+  const selectedDayVacations = useMemo(() => {
+    if (!selectedDayDate) return [];
+    return vacationsByDay[selectedDayDate] || [];
+  }, [selectedDayDate, vacationsByDay]);
 
   const [yearStr, monthStr] = (currentPeriod || DEFAULT_PERIOD).split('-');
   const year = parseInt(yearStr, 10);
@@ -581,6 +629,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       )}
 
+      {/* Leyenda diferenciada de Vacaciones del Personal (Solo RR.HH., Operaciones y Gerencia) */}
+      {canSeeVacationsOnCalendar && (
+        <div className="px-3.5 py-2.5 bg-teal-950/30 border border-teal-500/45 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-950/90 border border-teal-400/70 text-teal-200 font-black text-[11px]">
+              <Palmtree className="w-3.5 h-3.5 text-teal-400" />
+              <span>VACACIONES DEL PERSONAL</span>
+            </span>
+            <span className="text-slate-300 text-[11px]">
+              Las vacaciones registradas figuran en <strong className="text-teal-300">color turquesa</strong> para diferenciarlas claramente de tus tareas operativas.
+            </span>
+          </div>
+          <span className="text-[11px] font-mono text-teal-300 font-bold">
+            {monthUniqueVacationsCount} colaborador{monthUniqueVacationsCount === 1 ? '' : 'es'} con licencia en {formatPeriodName(currentPeriod)}
+          </span>
+        </div>
+      )}
+
       {/* Main Calendar View: Grid & Day Side Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
         {/* Calendar Grid */}
@@ -601,6 +667,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const dayTasks = tasksByDay[cell.dateStr] || [];
               const dayGoogleEvents = googleEventsByDay[cell.dateStr] || [];
               const dayCheques = chequesByDay[cell.dateStr] || [];
+              const dayVacations = vacationsByDay[cell.dateStr] || [];
               const isSelected = selectedDayDate === cell.dateStr;
               const hasUrgent = dayTasks.some(t => t.priority === 'Urgente' && t.status !== 'Completada');
               const hasPendingCheque = dayCheques.some(c => c.status !== 'PAGADO');
@@ -638,6 +705,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       )}
                     </div>
                     <div className="flex items-center gap-1">
+                      {dayVacations.length > 0 && (
+                        <span
+                          title={`${dayVacations.length} colaborador(es) de vacaciones este día`}
+                          className="inline-flex items-center px-1 py-0.2 rounded bg-teal-950/90 border border-teal-400/70 text-teal-300"
+                        >
+                          <Palmtree className="w-3 h-3" />
+                        </span>
+                      )}
                       {hasPendingCheque && (
                         <span
                           title={`${dayCheques.length} cheque(s) con fecha de pago este día`}
@@ -739,6 +814,40 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                     )}
 
+                    {dayVacations.slice(0, 2).map((vac) => {
+                      const isFinished = vac.status === 'Finalizada';
+                      return (
+                        <div
+                          key={vac.id}
+                          title={`Vacaciones: ${vac.fullName}${vac.assignedObjective ? ` (${vac.assignedObjective})` : ''} · Día ${vac.dayIndex}/${vac.totalDays} · ${formatVacationDateAR(vac.startDate)} al ${formatVacationDateAR(vac.endDate)}`}
+                          className={`text-[10px] px-1.5 py-0.5 rounded border truncate flex items-center gap-1 font-semibold ${
+                            isFinished
+                              ? 'border-teal-800/60 bg-teal-950/30 text-teal-300/65'
+                              : 'border-teal-400/80 bg-teal-950/70 text-teal-200 shadow-sm'
+                          }`}
+                        >
+                          <Palmtree className="w-3 h-3 text-teal-300 shrink-0" />
+                          <span className="text-[9px] font-black uppercase text-teal-300 shrink-0">VAC:</span>
+                          <span className="truncate">{vac.fullName}</span>
+                          {vac.isStart && (
+                            <span className="text-[8px] px-1 rounded bg-teal-500/30 text-teal-100 shrink-0 ml-auto">
+                              Inicio
+                            </span>
+                          )}
+                          {!vac.isStart && vac.isEnd && (
+                            <span className="text-[8px] px-1 rounded bg-cyan-500/30 text-cyan-100 shrink-0 ml-auto">
+                              Fin
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {dayVacations.length > 2 && (
+                      <div className="text-[9px] text-teal-300 font-mono text-center font-bold">
+                        +{dayVacations.length - 2} de vacaciones...
+                      </div>
+                    )}
+
                     {dayTasks.length > 3 && (
                       <div className="text-[9px] text-slate-400 font-mono text-center">
                         +{dayTasks.length - 3} más...
@@ -779,11 +888,53 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <span className="text-lime-300 font-bold">
                     {' '}· {selectedDayCheques.length} cheque{selectedDayCheques.length === 1 ? '' : 's'}
                   </span>
+                )}
+                {selectedDayVacations.length > 0 && (
+                  <span className="text-teal-300 font-bold">
+                    {' '}· {selectedDayVacations.length} de vacaciones
+                  </span>
                 )}.
               </p>
             </div>
 
             <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
+              {selectedDayVacations.map((vac) => (
+                <div
+                  key={vac.id}
+                  className="p-3 rounded-xl border border-teal-400/75 bg-teal-950/45 shadow-md shadow-teal-950/40 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase px-2 py-0.5 rounded border bg-teal-900/75 text-teal-200 border-teal-400/60">
+                      <Palmtree className="w-3 h-3 text-teal-300" />
+                      <span>Vacaciones · Día {vac.dayIndex}/{vac.totalDays}</span>
+                    </span>
+                    <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full border bg-teal-950/90 text-teal-200 border-teal-500/70">
+                      {vac.status}
+                    </span>
+                  </div>
+                  <div className="text-xs font-black text-white">{vac.fullName}</div>
+                  {vac.assignedObjective && (
+                    <div className="text-[11px] text-slate-200">
+                      Objetivo: <strong className="text-teal-200">{vac.assignedObjective}</strong>
+                    </div>
+                  )}
+                  <div className="text-[10px] font-mono text-cyan-200">
+                    Del <strong>{formatVacationDateAR(vac.startDate)}</strong> al{' '}
+                    <strong>{formatVacationDateAR(vac.endDate)}</strong> ({vac.totalDays} días)
+                    {vac.returnDate && (
+                      <span className="block text-slate-300 mt-0.5">
+                        Reincorporación: <strong>{formatVacationDateAR(vac.returnDate)}</strong>
+                      </span>
+                    )}
+                  </div>
+                  {vac.observations && (
+                    <div className="text-[11px] text-slate-300 italic border-t border-teal-800/50 pt-1">
+                      {vac.observations}
+                    </div>
+                  )}
+                </div>
+              ))}
+
               {selectedDayCheques.map((ch) => {
                 const days = getChequeDaysRemaining(ch.date);
                 const isPaid = ch.status === 'PAGADO';
