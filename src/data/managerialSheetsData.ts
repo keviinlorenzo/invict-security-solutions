@@ -1863,8 +1863,8 @@ export function generatePlainTextTable(
     const showSac = isSacPeriod(period);
     let out = `### SUELDOS PERSONAL (${period})\n`;
     if (showSac) {
-      out += `| # | Apellido y Nombre | Objetivo / Función | Recibo $ | X $ | Sueldo Neto $ | Anticipo $ | Neto Cobrado $ | Estado | SAC $ | X (SAC) $ | Estado SAC |\n`;
-      out += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+      out += `| # | Apellido y Nombre | Objetivo / Función | Recibo $ | X $ | Sueldo Neto $ | Anticipo $ | Neto Cobrado $ | Estado | SAC $ | X (SAC) $ | Neto Cobrado SAC $ | Estado SAC |\n`;
+      out += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
     } else {
       out += `| # | Apellido y Nombre | Objetivo / Función | Recibo $ | X $ | Sueldo Neto $ | Anticipo $ | Neto Cobrado $ | Estado |\n`;
       out += `| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n`;
@@ -1877,8 +1877,9 @@ export function generatePlainTextTable(
       if (showSac) {
         const sacAmt = Number(s.sacAmount) || 0;
         const sacExt = Number(s.sacExtraAmount) || 0;
+        const sacNeto = sacAmt + sacExt;
         const sacSt = s.sacStatus || 'PENDIENTE';
-        out += `| ${s.index} | ${s.fullName} | ${s.objectiveOrRole} | ${formatARS(recAmt)} | ${formatARS(extAmt)} | ${formatARS(netSueldo)} | ${formatARS(s.advance)} | ${formatARS(netCobrado)} | ${s.status} | ${formatARS(sacAmt)} | ${formatARS(sacExt)} | ${sacSt} |\n`;
+        out += `| ${s.index} | ${s.fullName} | ${s.objectiveOrRole} | ${formatARS(recAmt)} | ${formatARS(extAmt)} | ${formatARS(netSueldo)} | ${formatARS(s.advance)} | ${formatARS(netCobrado)} | ${s.status} | ${formatARS(sacAmt)} | ${formatARS(sacExt)} | ${formatARS(sacNeto)} | ${sacSt} |\n`;
       } else {
         out += `| ${s.index} | ${s.fullName} | ${s.objectiveOrRole} | ${formatARS(recAmt)} | ${formatARS(extAmt)} | ${formatARS(netSueldo)} | ${formatARS(s.advance)} | ${formatARS(netCobrado)} | ${s.status} |\n`;
       }
@@ -1891,7 +1892,7 @@ export function generatePlainTextTable(
     if (showSac) {
       const totalSac = data.salaries.reduce((a, b) => a + (Number(b.sacAmount) || 0), 0);
       const totalSacExt = data.salaries.reduce((a, b) => a + (Number(b.sacExtraAmount) || 0), 0);
-      out += `| - | **TOTALES** | - | **${formatARS(totalRecibo)}** | **${formatARS(totalExtra)}** | **${formatARS(totalNeto)}** | **${formatARS(totalAnticipos)}** | **${formatARS(totalCobrado)}** | - | **${formatARS(totalSac)}** | **${formatARS(totalSacExt)}** | - |\n`;
+      out += `| - | **TOTALES** | - | **${formatARS(totalRecibo)}** | **${formatARS(totalExtra)}** | **${formatARS(totalNeto)}** | **${formatARS(totalAnticipos)}** | **${formatARS(totalCobrado)}** | - | **${formatARS(totalSac)}** | **${formatARS(totalSacExt)}** | **${formatARS(totalSac + totalSacExt)}** | - |\n`;
     } else {
       out += `| - | **TOTALES** | - | **${formatARS(totalRecibo)}** | **${formatARS(totalExtra)}** | **${formatARS(totalNeto)}** | **${formatARS(totalAnticipos)}** | **${formatARS(totalCobrado)}** | - |\n`;
     }

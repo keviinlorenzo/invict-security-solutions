@@ -401,9 +401,12 @@ export function exportSalariesToPDF(
       s.status,
     ];
     if (showSac) {
+      const sacAmt = Math.max(0, Number(s.sacAmount) || 0);
+      const sacExt = Math.max(0, Number(s.sacExtraAmount) || 0);
       row.push(
-        formatCurrencyARS(Math.max(0, Number(s.sacAmount) || 0)),
-        formatCurrencyARS(Math.max(0, Number(s.sacExtraAmount) || 0)),
+        formatCurrencyARS(sacAmt),
+        formatCurrencyARS(sacExt),
+        formatCurrencyARS(Math.round(sacAmt + sacExt)),
         s.sacStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'
       );
     }
@@ -422,7 +425,12 @@ export function exportSalariesToPDF(
     '',
   ];
   if (showSac) {
-    totalsRow.push(formatCurrencyARS(totalSac), formatCurrencyARS(totalSacExtra), '');
+    totalsRow.push(
+      formatCurrencyARS(totalSac),
+      formatCurrencyARS(totalSacExtra),
+      formatCurrencyARS(Math.round(totalSac + totalSacExtra)),
+      ''
+    );
   }
   tableRows.push(totalsRow);
 
@@ -438,33 +446,34 @@ export function exportSalariesToPDF(
       'Anticipo ($)',
       'Neto Cobrado ($)',
       'Estado',
-      ...(showSac ? ['SAC ($)', 'X SAC ($)', 'Estado SAC'] : []),
+      ...(showSac ? ['SAC ($)', 'X SAC ($)', 'Neto Cobrado SAC ($)', 'Estado SAC'] : []),
     ]],
     body: tableRows,
     theme: 'grid',
     headStyles: {
       fillColor: BRAND_RED,
       textColor: [255, 255, 255],
-      fontSize: showSac ? 7 : 8,
+      fontSize: showSac ? 6.5 : 8,
       fontStyle: 'bold',
       halign: 'center',
     },
-    bodyStyles: { fontSize: showSac ? 6.5 : 7.5, textColor: [30, 41, 59] },
+    bodyStyles: { fontSize: showSac ? 6.2 : 7.5, textColor: [30, 41, 59] },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     columnStyles: showSac
       ? {
           0: { cellWidth: 7, halign: 'center' },
-          1: { cellWidth: 38, fontStyle: 'bold' },
-          2: { cellWidth: 38 },
-          3: { cellWidth: 22, halign: 'right' },
-          4: { cellWidth: 20, halign: 'right' },
-          5: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
-          6: { cellWidth: 20, halign: 'right' },
-          7: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
-          8: { cellWidth: 16, halign: 'center' },
-          9: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
-          10: { cellWidth: 20, halign: 'right' },
-          11: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+          1: { cellWidth: 35, fontStyle: 'bold' },
+          2: { cellWidth: 33 },
+          3: { cellWidth: 20, halign: 'right' },
+          4: { cellWidth: 18, halign: 'right' },
+          5: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 18, halign: 'right' },
+          7: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+          8: { cellWidth: 15, halign: 'center' },
+          9: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+          10: { cellWidth: 18, halign: 'right' },
+          11: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+          12: { cellWidth: 17, halign: 'center', fontStyle: 'bold' },
         }
       : {
           0: { cellWidth: 8, halign: 'center' },

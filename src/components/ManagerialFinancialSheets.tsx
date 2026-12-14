@@ -1952,6 +1952,10 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                           <span className="block text-fuchsia-300">X ($)</span>
                           <span className="text-[9px] text-fuchsia-400 font-normal">Aguinaldo X</span>
                         </th>
+                        <th className="py-2.5 px-3 text-right min-w-[140px] bg-emerald-950/20">
+                          <span className="block text-emerald-300">Neto Cobrado SAC ($)</span>
+                          <span className="text-[9px] text-emerald-400 font-normal font-mono">fx: SAC + X</span>
+                        </th>
                         <th className="py-2.5 px-3 text-center min-w-[115px] bg-teal-950/20">
                           <span className="block text-teal-200">Estado SAC</span>
                           <span className="text-[9px] text-slate-400 font-normal">Pagado / Pend.</span>
@@ -2119,6 +2123,15 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                                 />
                               </div>
                             </td>
+                            {/* Neto Cobrado SAC (Automated Formula: SAC + X) */}
+                            <td className="py-2 px-3 text-right text-emerald-300 font-bold bg-emerald-950/25">
+                              {formatCurrencyARS(
+                                Math.round(
+                                  Math.max(0, Number(sal.sacAmount) || 0) +
+                                    Math.max(0, Number(sal.sacExtraAmount) || 0)
+                                )
+                              )}
+                            </td>
                             <td className="py-2 px-3 text-center bg-teal-950/10">
                               <button
                                 type="button"
@@ -2226,6 +2239,17 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                         <td className="py-3 px-3 text-right text-fuchsia-300 bg-fuchsia-950/15">
                           {formatCurrencyARS(
                             filteredSalaries.reduce((acc, s) => acc + Math.max(0, Number(s.sacExtraAmount) || 0), 0)
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-right text-emerald-400 text-sm bg-emerald-950/25">
+                          {formatCurrencyARS(
+                            filteredSalaries.reduce(
+                              (acc, s) =>
+                                acc +
+                                Math.max(0, Number(s.sacAmount) || 0) +
+                                Math.max(0, Number(s.sacExtraAmount) || 0),
+                              0
+                            )
                           )}
                         </td>
                         <td className="py-3 px-3 text-center text-[10px] font-sans text-teal-200 bg-teal-950/15">

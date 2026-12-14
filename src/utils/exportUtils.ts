@@ -198,7 +198,7 @@ export function exportSalariesToCSV(salaries: EmployeeSalaryItem[], period: stri
     'Anticipo Solicitado ($)',
     'Neto Cobrado ($)',
     'Estado Pago',
-    ...(showSac ? ['SAC ($)', 'X (SAC) ($)', 'Estado SAC'] : []),
+    ...(showSac ? ['SAC ($)', 'X (SAC) ($)', 'Neto Cobrado SAC ($)', 'Estado SAC'] : []),
   ];
 
   const rows = salaries.map((s) => {
@@ -218,9 +218,12 @@ export function exportSalariesToCSV(salaries: EmployeeSalaryItem[], period: stri
       escapeCSV(s.status),
     ];
     if (showSac) {
+      const sacAmt = Number(s.sacAmount) || 0;
+      const sacExt = Number(s.sacExtraAmount) || 0;
       baseCols.push(
-        escapeCSV(Number(s.sacAmount) || 0),
-        escapeCSV(Number(s.sacExtraAmount) || 0),
+        escapeCSV(sacAmt),
+        escapeCSV(sacExt),
+        escapeCSV(Math.round(sacAmt + sacExt)),
         escapeCSV(s.sacStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE')
       );
     }
