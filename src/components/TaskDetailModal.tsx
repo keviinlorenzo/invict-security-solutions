@@ -19,7 +19,8 @@ import {
   MapPin,
   Shield,
   Lock,
-  Reply
+  Reply,
+  Trash2
 } from 'lucide-react';
 import { calculateDaysRemaining, formatDateLocale } from '../utils/dateUtils';
 import { getDayOfWeekLabel, getDayOfWeekFromDateString, isMonthlyTaskStoppedForPeriod } from '../utils/monthRenewalService';
@@ -29,6 +30,7 @@ import { InvictLogo } from './InvictLogo';
 import { PROFILE_METADATA } from '../utils/authService';
 import {
   canPersonaViewComment,
+  canPersonaDeleteComment,
   isDirectedCommunication,
   getReplyMentionTagForAuthor,
   getDirectedRecipientsSummary
@@ -41,6 +43,7 @@ interface TaskDetailModalProps {
   onUpdateStatus: (taskId: string, status: TaskStatus) => void;
   onUpdateTaskDetails?: (updatedTask: Task, actionDescription: string) => void;
   onAddComment: (taskId: string, commentText: string, author: string, mentions?: string[]) => void;
+  onDeleteComment?: (taskId: string, commentId: string) => void;
   currentPersona: UserPersona;
   allPersonas: UserPersona[];
   onRefreshEmailLogs?: () => void;
@@ -56,6 +59,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   onUpdateStatus,
   onUpdateTaskDetails,
   onAddComment,
+  onDeleteComment,
   currentPersona,
   allPersonas,
   onRefreshEmailLogs,
@@ -644,6 +648,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   const isDirectedCmt = isDirectedCommunication({ text: c.text });
                   const recipientsSummary = isDirectedCmt ? getDirectedRecipientsSummary(c.text) : '';
                   const replyTag = getReplyMentionTagForAuthor(c.author);
+                  const canDeleteThisComment =
+                    Boolean(onDeleteComment) && canPersonaDeleteComment(c, currentPersona);
                   return (
                     <div
                       key={c.id}
@@ -674,6 +680,24 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                             <span>Responder</span>
                           </button>
                           <span className="font-mono text-[10px]">{c.timestamp}</span>
+                          {canDeleteThisComment && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    '¿Eliminar este comentario de forma definitiva? Desaparecerá por completo para todos los usuarios sin dejar rastro.'
+                                  )
+                                ) {
+                                  onDeleteComment?.(task.id, c.id);
+                                }
+                              }}
+                              className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-red-950/50 transition-colors cursor-pointer"
+                              title="Eliminar comentario sin dejar rastro"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       </div>
                       <p className="text-slate-200 leading-snug">

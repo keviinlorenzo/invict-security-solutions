@@ -58,7 +58,7 @@ export function registerServiceWorker(): Promise<ServiceWorkerRegistration | nul
     if ('caches' in window) {
       window.caches.keys().then((keys) => {
         keys.forEach((k) => {
-          if (k !== 'invict-cache-v36') {
+          if (k !== 'invict-cache-v37') {
             void window.caches.delete(k);
           }
         });

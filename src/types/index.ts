@@ -208,6 +208,7 @@ export interface InternalMessage {
   recipientName?: string; // Nombre del destinatario privado
   relatedTaskId?: string;
   taskId?: string;
+  sourceCommentId?: string;
 }
 
 export interface EmailNotificationLog {

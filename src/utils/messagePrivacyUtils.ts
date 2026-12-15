@@ -103,6 +103,32 @@ export function normalizeMentionStr(str: string | undefined | null): string {
 }
 
 /**
+ * Determina si un usuario puede ver y usar el botón para eliminar un comentario/observación en una tarea:
+ * - Gerencia General puede eliminar cualquier comentario.
+ * - Cada usuario puede eliminar únicamente sus propios comentarios.
+ */
+export function canPersonaDeleteComment(
+  comment: Pick<TaskComment, 'author' | 'authorEmail'>,
+  persona?: UserPersona | null
+): boolean {
+  if (!persona) return false;
+  if (persona.department === 'GERENCIA' || persona.profileType === 'GERENTE') {
+    return true;
+  }
+  const personaEmail = normalizeMentionStr(persona.email);
+  const commentEmail = normalizeMentionStr(comment.authorEmail);
+  if (personaEmail && commentEmail && personaEmail === commentEmail) {
+    return true;
+  }
+  const personaName = normalizeMentionStr(persona.name);
+  const commentAuthor = normalizeMentionStr(comment.author);
+  if (personaName && commentAuthor && personaName === commentAuthor) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Extrae todos los tokens @mencionados dentro de un texto (normalizados sin tildes).
  * Ejemplo: "@RRHH se le dio de baja @Operaciones @Administraci ón" -> ['rrhh', 'operaciones', 'administraci']
  */

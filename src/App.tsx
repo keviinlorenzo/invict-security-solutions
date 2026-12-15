@@ -69,11 +69,13 @@ import {
 } from './utils/dateUtils';
 import {
   canPersonaViewMessage,
+  canPersonaDeleteComment,
   isDirectedCommunication,
   isPersonaMentioned,
   isPersonaMessageAuthor,
   isBroadcastToAll,
-  getDirectedRecipientsSummary
+  getDirectedRecipientsSummary,
+  normalizeMentionStr
 } from './utils/messagePrivacyUtils';
 import {
   ensureMonthHasFixedTasks,
@@ -127,7 +129,8 @@ import {
   deleteWorkplacePost,
   updateWorkplacePost,
   mergeTaskLists,
-  markTaskIdsDeleted
+  markTaskIdsDeleted,
+  markRecordIdsDeleted
 } from './utils/cloudSyncService';
 import { User } from 'firebase/auth';
 
@@ -334,8 +337,14 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribe = subscribeToCloudSync((payload) => {
-      if (payload.authorEmail && payload.authorEmail !== '__initial__' && payload.authorEmail !== currentPersona.email) {
-        if (payload.summary && payload.summary.includes('mensaje directo privado a')) {
+      if (
+        payload.authorEmail &&
+        payload.authorEmail !== '__initial__' &&
+        payload.authorEmail !== currentPersona.email &&
+        payload.summary &&
+        payload.summary !== '__SILENT_SYNC__'
+      ) {
+        if (payload.summary.includes('mensaje directo privado a')) {
           const recipientMatch = payload.summary.match(/mensaje directo privado a (.+)$/);
           const targetRecipientText = recipientMatch ? recipientMatch[1].trim() : '';
           if (
@@ -382,6 +391,11 @@ export default function App() {
       if (payload.type === 'TASK_MUTATION' && Array.isArray(payload.data)) {
         const incomingData = payload.data;
         setTasks((prev) => mergeTaskLists(prev, incomingData, getDeletedTaskIds(), false));
+        setSelectedTaskForDetail((prevSel) => {
+          if (!prevSel) return null;
+          const updatedSel = incomingData.find((t: Task) => t.id === prevSel.id);
+          return updatedSel || prevSel;
+        });
       } else if (payload.type === 'EXPENSE_MUTATION' && payload.data) {
         setExpenses(payload.data);
       } else if (payload.type === 'MESSAGE_MUTATION' && payload.data) {
@@ -1544,6 +1558,7 @@ export default function App() {
         isDirect: isDirected,
         recipientName: recipientSummary,
         taskId,
+        sourceCommentId: newComment.id,
       };
       const updatedMsgs = [newMsg, ...messages];
       setMessages(updatedMsgs);
@@ -1558,6 +1573,128 @@ export default function App() {
     }
 
     showToast(`Comentario registrado en el archivo compartido`);
+  };
+
+  const handleDeleteTaskComment = (taskId: string, commentId: string) => {
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return;
+    const targetComment = (task.comments || []).find((c) => c.id === commentId);
+    if (!targetComment) return;
+
+    // Verificación estricta de permisos: solo autor del comentario o Gerencia General
+    if (!canPersonaDeleteComment(targetComment, currentPersona)) {
+      return;
+    }
+
+    const nowMs = Math.max(Date.now(), (task.updatedAtMs || 0) + 1);
+    const userProf = currentPersona.profileType || determineProfileFromEmail(currentPersona.email);
+    const normTargetText = (targetComment.text || '').trim();
+    const normTargetAuthor = normalizeMentionStr(targetComment.author);
+    const normTargetEmail = normalizeMentionStr(targetComment.authorEmail);
+
+    const isMatchingHistoryEntry = (h: TaskModification): boolean => {
+      if (!h) return false;
+      const isCommentAction = (h.actionDescription || '').includes('Agregó comentario');
+      if (!isCommentAction) return false;
+      if (h.details && h.details.trim() === normTargetText) return true;
+      if (h.formattedDate && h.formattedDate === targetComment.timestamp) return true;
+      return false;
+    };
+
+    const updatedTasks = tasks.map((t) => {
+      if (t.id !== taskId) return t;
+      const nextComments = (t.comments || []).filter((c) => c.id !== commentId);
+      const nextHistory = (t.history || []).filter((h) => !isMatchingHistoryEntry(h));
+
+      const wasLastModThisComment =
+        Boolean(t.lastModifiedAction && t.lastModifiedAction.includes('Agregó comentario')) &&
+        (t.lastModifiedAt === targetComment.timestamp ||
+          (normTargetText.length > 0 &&
+            (t.lastModifiedAction || '').includes(normTargetText.slice(0, 25))));
+
+      let nextLastModifiedBy = t.lastModifiedBy;
+      let nextLastModifiedAt = t.lastModifiedAt;
+      let nextLastModifiedAction = t.lastModifiedAction;
+
+      if (wasLastModThisComment) {
+        const prevMod = nextHistory[0];
+        if (prevMod) {
+          nextLastModifiedBy = {
+            name: prevMod.userName,
+            email: prevMod.userEmail,
+            profile: prevMod.userProfile,
+          };
+          nextLastModifiedAt = prevMod.formattedDate;
+          nextLastModifiedAction = prevMod.actionDescription;
+        } else {
+          nextLastModifiedBy = undefined;
+          nextLastModifiedAt = undefined;
+          nextLastModifiedAction = undefined;
+        }
+      }
+
+      return {
+        ...t,
+        comments: nextComments,
+        commentsCount: nextComments.length,
+        history: nextHistory,
+        lastModifiedBy: nextLastModifiedBy,
+        lastModifiedAt: nextLastModifiedAt,
+        lastModifiedAction: nextLastModifiedAction,
+        updatedAtMs: nowMs,
+      };
+    });
+
+    const updatedTargetTask = updatedTasks.find((t) => t.id === taskId) || null;
+    setTasks(updatedTasks);
+    if (selectedTaskForDetail && selectedTaskForDetail.id === taskId && updatedTargetTask) {
+      setSelectedTaskForDetail(updatedTargetTask);
+    }
+
+    // Limpiar también cualquier registro del comentario en el log global de modificaciones (síncrono antes del push a la nube)
+    const cleanedCloudMods = cloudModifications.filter((m) => !isMatchingHistoryEntry(m));
+    try {
+      localStorage.setItem('invict_cloud_modifications', JSON.stringify(cleanedCloudMods));
+    } catch {
+      // ignore
+    }
+    setCloudModifications(cleanedCloudMods);
+
+    // Sincronizar eliminación de manera completamente silenciosa (sin notificación a otros usuarios)
+    broadcastCloudChange(
+      'TASK_MUTATION',
+      '__SILENT_SYNC__',
+      { name: currentPersona.name, profile: userProf, email: currentPersona.email },
+      updatedTasks
+    );
+
+    // Si el comentario generó un mensaje espejo en el Feed (por menciones @), eliminarlo y marcarlo como borrado
+    const matchingFeedMsgs = messages.filter((m) => {
+      if (m.sourceCommentId && m.sourceCommentId === commentId) return true;
+      if (m.taskId === taskId && (m.content || '').trim() === normTargetText) {
+        const mEmail = normalizeMentionStr(m.authorEmail);
+        const mName = normalizeMentionStr(m.authorName);
+        if (normTargetEmail && mEmail && mEmail === normTargetEmail) return true;
+        if (normTargetAuthor && mName && mName === normTargetAuthor) return true;
+      }
+      return false;
+    });
+
+    if (matchingFeedMsgs.length > 0) {
+      const removedMsgIds = matchingFeedMsgs.map((m) => m.id);
+      markRecordIdsDeleted(removedMsgIds);
+      const removedSet = new Set(removedMsgIds);
+      const updatedMsgs = messages.filter((m) => !removedSet.has(m.id));
+      setMessages(updatedMsgs);
+      broadcastCloudChange(
+        'MESSAGE_MUTATION',
+        '__SILENT_SYNC__',
+        { name: currentPersona.name, profile: userProf, email: currentPersona.email },
+        updatedMsgs
+      );
+    }
+
+    showToast('Comentario eliminado sin dejar rastro.');
   };
 
   // Expenses handlers
@@ -2305,6 +2442,7 @@ export default function App() {
         onUpdateStatus={handleUpdateTaskStatus}
         onUpdateTaskDetails={handleUpdateTaskDetails}
         onAddComment={handleAddTaskComment}
+        onDeleteComment={handleDeleteTaskComment}
         currentPersona={currentPersona}
         allPersonas={visiblePersonas}
         onRefreshEmailLogs={refreshEmailLogs}
