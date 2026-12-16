@@ -4,7 +4,7 @@
  * across static assets and APIs, and background push alerts for office workstations.
  */
 
-const CACHE_NAME = 'invict-cache-v38';
+const CACHE_NAME = 'invict-cache-v39';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon-192-v2.png',

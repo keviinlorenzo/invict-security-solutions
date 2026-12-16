@@ -81,7 +81,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
   onSelectTask,
 }) => {
   const [selectedObjectiveFilter, setSelectedObjectiveFilter] = useState<string>('TODOS');
-  const [workloadFilter, setWorkloadFilter] = useState<'ALL' | 'BOTTLENECK' | 'HIGH_LOAD'>('ALL');
+  const [workloadFilter, setWorkloadFilter] = useState<'ALL' | 'CRITICAL' | 'WARNING' | 'HEALTHY'>('ALL');
   const [workloadSort, setWorkloadSort] = useState<'LOAD_DESC' | 'BOTTLENECK_FIRST' | 'RATE_ASC' | 'NAME'>('LOAD_DESC');
   const [reportFeedback, setReportFeedback] = useState<string | null>(null);
   const [informesVersion, setInformesVersion] = useState(0);
@@ -303,24 +303,50 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
     const total = roundMetric(taskTotal + informesImpact.addedTotal);
     const completed = roundMetric(taskCompleted + informesImpact.addedCompleted);
     const pending = roundMetric(Math.max(0, total - completed));
-    const rate = total > 0 ? Math.round((completed / total) * 100) : 0;
-    const isBottleneck = total >= 2 && (rate < 60 || overdue > 0 || total >= 5);
-    
-    let bottleneckSeverity: 'CRITICAL' | 'WARNING' | 'CLEAR' = 'CLEAR';
-    let bottleneckDiagnostic = 'Carga equilibrada y ritmo dentro de SLA';
-    
-    if (overdue > 0 && rate < 50) {
+    const rate = total > 0 ? Math.round((completed / total) * 100) : 100;
+
+    // Clasificación real en 4 niveles bien diferenciados (solo ROJO cuando existe peligro / cuello de botella real)
+    type WorkloadCondition = 'CRITICAL' | 'WARNING' | 'STABLE' | 'OPTIMAL';
+    let bottleneckSeverity: WorkloadCondition = 'STABLE';
+    let conditionLabel = 'Estable';
+    let bottleneckDiagnostic = `Ritmo estable: 0 tareas vencidas y ${rate}% de eficacia dentro de los plazos previstos.`;
+
+    if (total === 0) {
+      bottleneckSeverity = 'OPTIMAL';
+      conditionLabel = 'Óptimo';
+      bottleneckDiagnostic = 'Sin carga pendiente en el período actual.';
+    } else if (overdue >= 3 || (overdue >= 1 && rate < 50) || (total >= 5 && rate < 40)) {
       bottleneckSeverity = 'CRITICAL';
-      bottleneckDiagnostic = `Cuello de botella crítico: ${overdue} tarea(s) vencida(s) y ${rate}% de eficacia`;
-    } else if (overdue > 0) {
+      conditionLabel = 'Peligro · Cuello de Botella';
+      const reasons: string[] = [];
+      if (overdue >= 3) {
+        reasons.push(`${overdue} tarea(s) vencida(s) con mora acumulada`);
+      } else if (overdue >= 1) {
+        reasons.push(`${overdue} tarea(s) vencida(s)`);
+      }
+      if (rate < 50) {
+        reasons.push(`eficacia crítica del ${rate}% (${formatMetricNumber(pending)} pendientes de ${formatMetricNumber(total)})`);
+      }
+      bottleneckDiagnostic = `Peligro operativo: ${reasons.join(' y ')} — requiere redistribución o intervención inmediata.`;
+    } else if (overdue >= 1 || (total >= 5 && rate < 60)) {
       bottleneckSeverity = 'WARNING';
-      bottleneckDiagnostic = `Demora activa: ${overdue} tarea(s) vencida(s)`;
-    } else if (total >= 5 && rate < 60) {
-      bottleneckSeverity = 'WARNING';
-      bottleneckDiagnostic = `Sobrecarga de volumen (${formatMetricNumber(total)} gestiones) con baja resolución (${rate}%)`;
+      conditionLabel = 'En Atención';
+      if (overdue >= 1) {
+        bottleneckDiagnostic = `Requiere seguimiento: ${overdue} tarea(s) vencida(s) (eficacia ${rate}%) — regularizar mora para volver a estado estable.`;
+      } else {
+        bottleneckDiagnostic = `Volumen exigente (${formatMetricNumber(total)} gestiones) con avance intermedio (${rate}%), sin tareas vencidas aún.`;
+      }
     } else if (rate >= 75) {
-      bottleneckDiagnostic = 'Óptimo: alta tasa de resolución dentro de plazo';
+      bottleneckSeverity = 'OPTIMAL';
+      conditionLabel = 'Óptimo';
+      bottleneckDiagnostic = `Desempeño óptimo: ${rate}% de eficacia y 0 tareas vencidas (${formatMetricNumber(completed)} de ${formatMetricNumber(total)} resueltas).`;
+    } else {
+      bottleneckSeverity = 'STABLE';
+      conditionLabel = 'Estable';
+      bottleneckDiagnostic = `Ritmo estable: 0 tareas vencidas y ${rate}% de eficacia dentro de los plazos vigentes.`;
     }
+
+    const isBottleneck = bottleneckSeverity === 'CRITICAL';
 
     return {
       persona,
@@ -336,29 +362,47 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
       rate,
       isBottleneck,
       bottleneckSeverity,
+      conditionLabel,
       bottleneckDiagnostic,
     };
   });
 
+  const severityOrder: Record<'CRITICAL' | 'WARNING' | 'STABLE' | 'OPTIMAL', number> = {
+    CRITICAL: 0,
+    WARNING: 1,
+    STABLE: 2,
+    OPTIMAL: 3,
+  };
+
   // Filter and sort collaborator workload
   let filteredCollaborators = collaboratorWorkloadRaw.filter(c => {
-    if (workloadFilter === 'BOTTLENECK') return c.isBottleneck;
-    if (workloadFilter === 'HIGH_LOAD') return c.total >= 3;
+    if (workloadFilter === 'CRITICAL') return c.bottleneckSeverity === 'CRITICAL';
+    if (workloadFilter === 'WARNING') return c.bottleneckSeverity === 'WARNING';
+    if (workloadFilter === 'HEALTHY') {
+      return c.bottleneckSeverity === 'OPTIMAL' || c.bottleneckSeverity === 'STABLE';
+    }
     return true;
   });
 
   filteredCollaborators.sort((a, b) => {
     if (workloadSort === 'LOAD_DESC') return b.total - a.total;
     if (workloadSort === 'BOTTLENECK_FIRST') {
-      if (a.isBottleneck !== b.isBottleneck) return a.isBottleneck ? -1 : 1;
-      return b.overdue - a.overdue;
+      const diffSev = severityOrder[a.bottleneckSeverity] - severityOrder[b.bottleneckSeverity];
+      if (diffSev !== 0) return diffSev;
+      if (b.overdue !== a.overdue) return b.overdue - a.overdue;
+      return a.rate - b.rate;
     }
     if (workloadSort === 'RATE_ASC') return a.rate - b.rate;
     return a.persona.name.localeCompare(b.persona.name);
   });
 
   const maxCollaboratorTasks = Math.max(...collaboratorWorkloadRaw.map(c => c.total), 1);
-  const totalBottlenecks = collaboratorWorkloadRaw.filter(c => c.isBottleneck).length;
+  const criticalCollaborators = collaboratorWorkloadRaw.filter(c => c.bottleneckSeverity === 'CRITICAL');
+  const warningCollaborators = collaboratorWorkloadRaw.filter(c => c.bottleneckSeverity === 'WARNING');
+  const healthyCollaborators = collaboratorWorkloadRaw.filter(
+    c => c.bottleneckSeverity === 'OPTIMAL' || c.bottleneckSeverity === 'STABLE'
+  );
+  const totalBottlenecks = criticalCollaborators.length;
   const topLoadedCollaborator = [...collaboratorWorkloadRaw].sort((a, b) => b.total - a.total)[0];
 
   const reportData: ExecutiveReportData = {
@@ -578,13 +622,13 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
 
           {/* Interactive Filters & Sorters */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center bg-[#0d1017] p-1 rounded-xl border border-[#222a3d] text-xs">
+            <div className="flex flex-wrap items-center bg-[#0d1017] p-1 rounded-xl border border-[#222a3d] text-xs gap-1">
               <button
                 type="button"
                 onClick={() => setWorkloadFilter('ALL')}
                 className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
                   workloadFilter === 'ALL'
-                    ? 'bg-[#BE2629] text-white shadow'
+                    ? 'bg-slate-200 text-slate-950 shadow'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -592,15 +636,39 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setWorkloadFilter('BOTTLENECK')}
+                onClick={() => setWorkloadFilter('CRITICAL')}
                 className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-1 ${
-                  workloadFilter === 'BOTTLENECK'
+                  workloadFilter === 'CRITICAL'
                     ? 'bg-red-600 text-white shadow'
-                    : 'text-slate-400 hover:text-red-300'
+                    : 'text-red-300/80 hover:text-red-200'
                 }`}
               >
-                <Flame className="w-3 h-3 text-red-400" />
-                <span>Cuellos de Botella ({totalBottlenecks})</span>
+                <Flame className="w-3 h-3" />
+                <span>Peligro ({criticalCollaborators.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkloadFilter('WARNING')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-1 ${
+                  workloadFilter === 'WARNING'
+                    ? 'bg-amber-500 text-black shadow'
+                    : 'text-amber-300/80 hover:text-amber-200'
+                }`}
+              >
+                <AlertTriangle className="w-3 h-3" />
+                <span>Atención ({warningCollaborators.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkloadFilter('HEALTHY')}
+                className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-1 ${
+                  workloadFilter === 'HEALTHY'
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'text-emerald-300/80 hover:text-emerald-200'
+                }`}
+              >
+                <CheckCircle2 className="w-3 h-3" />
+                <span>Óptimos / Estables ({healthyCollaborators.length})</span>
               </button>
             </div>
 
@@ -610,7 +678,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
               className="px-3 py-1.5 rounded-xl bg-[#0d1017] border border-[#222a3d] text-xs font-semibold text-slate-200 focus:outline-none focus:border-[#BE2629] cursor-pointer"
             >
               <option value="LOAD_DESC">Ordenar: Mayor Carga Total</option>
-              <option value="BOTTLENECK_FIRST">Ordenar: Cuellos de Botella Primero</option>
+              <option value="BOTTLENECK_FIRST">Ordenar: Peligro / Cuellos de Botella Primero</option>
               <option value="RATE_ASC">Ordenar: Menor Eficacia (% Cumplimiento)</option>
               <option value="NAME">Ordenar: Alfabético</option>
             </select>
@@ -619,18 +687,31 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
 
         {/* Legend */}
         <div className="px-5 py-3 bg-[#0e121a] border-b border-[#1c2333] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-          <div className="flex items-center gap-5">
-            <div className="flex items-center gap-2">
-              <span className="w-3.5 h-3.5 rounded bg-[#3b82f6] shadow" />
-              <span className="font-semibold text-slate-300">Barra 1: Tareas Totales Asignadas</span>
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-[#3b82f6] shadow" />
+              <span className="font-semibold text-slate-300">Totales</span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3.5 h-3.5 rounded bg-[#10b981] shadow" />
-              <span className="font-semibold text-slate-300">Barra 2: Tareas Completadas (Resueltas)</span>
+            <div className="flex items-center gap-1.5">
+              <span className="w-3 h-3 rounded bg-[#10b981] shadow" />
+              <span className="font-semibold text-slate-300">Completadas</span>
             </div>
-            <div className="flex items-center gap-2">
+            <span className="text-slate-600 hidden sm:inline">|</span>
+            <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-              <span className="font-semibold text-red-400">Indicador de Cuello de Botella</span>
+              <span className="font-semibold text-red-400">Rojo: Peligro / Cuello de Botella</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
+              <span className="font-semibold text-amber-300">Ámbar: En Atención</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-sky-400" />
+              <span className="font-semibold text-sky-300">Azul: Estable</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+              <span className="font-semibold text-emerald-300">Verde: Óptimo</span>
             </div>
           </div>
 
@@ -646,16 +727,40 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
           {filteredCollaborators.map((item) => {
             const totalWidthPct = Math.max(Math.round((item.total / maxCollaboratorTasks) * 100), 4);
             const completedWidthPct = Math.max(Math.round((item.completed / maxCollaboratorTasks) * 100), item.completed > 0 ? 4 : 0);
-            const isCritical = item.bottleneckSeverity === 'CRITICAL';
+
+            const conditionTheme =
+              item.bottleneckSeverity === 'CRITICAL'
+                ? {
+                    card: 'bg-gradient-to-r from-red-950/35 via-[#1a131c] to-[#121620] border-red-500/70 shadow-lg shadow-red-950/30',
+                    badge: 'bg-red-950/90 text-red-200 border border-red-500/80 animate-pulse',
+                    footerIcon: 'text-red-400',
+                    footerText: 'text-red-300 font-semibold',
+                  }
+                : item.bottleneckSeverity === 'WARNING'
+                ? {
+                    card: 'bg-gradient-to-r from-amber-950/25 via-[#181720] to-[#121620] border-amber-500/60 shadow-md',
+                    badge: 'bg-amber-950/90 text-amber-200 border border-amber-500/70',
+                    footerIcon: 'text-amber-400',
+                    footerText: 'text-amber-200 font-semibold',
+                  }
+                : item.bottleneckSeverity === 'OPTIMAL'
+                ? {
+                    card: 'bg-gradient-to-r from-emerald-950/25 via-[#121b20] to-[#121620] border-emerald-600/60 shadow-sm',
+                    badge: 'bg-emerald-950/90 text-emerald-200 border border-emerald-500/70',
+                    footerIcon: 'text-emerald-400',
+                    footerText: 'text-emerald-300 font-semibold',
+                  }
+                : {
+                    card: 'bg-gradient-to-r from-sky-950/20 via-[#141925] to-[#121620] border-sky-700/50',
+                    badge: 'bg-sky-950/90 text-sky-200 border border-sky-600/70',
+                    footerIcon: 'text-sky-400',
+                    footerText: 'text-sky-200 font-medium',
+                  };
 
             return (
               <div
                 key={item.persona.id}
-                className={`p-4 rounded-2xl border transition-all ${
-                  item.isBottleneck
-                    ? 'bg-gradient-to-r from-red-950/20 via-[#161a26] to-[#121620] border-red-900/50 shadow-md'
-                    : 'bg-[#151a26] border-[#222c40] hover:border-[#2e3b54]'
-                }`}
+                className={`p-4 rounded-2xl border transition-all ${conditionTheme.card}`}
               >
                 {/* Header row: Collaborator Info & Status Badge */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
@@ -664,23 +769,22 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                       {item.persona.name.charAt(0)}
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-white text-sm">
                           {item.persona.name}
                         </span>
                         <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded uppercase tracking-wider bg-[#222a3d] text-slate-300 border border-[#2d3850]">
                           {item.persona.department}
                         </span>
-                        {item.isBottleneck && (
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider ${
-                            isCritical
-                              ? 'bg-red-950 text-red-300 border border-red-700 animate-pulse'
-                              : 'bg-amber-950 text-amber-300 border border-amber-700'
-                          }`}>
-                            <Flame className="w-3 h-3 text-red-400" />
-                            <span>Cuello de Botella</span>
-                          </span>
-                        )}
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider ${conditionTheme.badge}`}
+                        >
+                          {item.bottleneckSeverity === 'CRITICAL' && <Flame className="w-3 h-3 text-red-400" />}
+                          {item.bottleneckSeverity === 'WARNING' && <AlertTriangle className="w-3 h-3 text-amber-400" />}
+                          {item.bottleneckSeverity === 'OPTIMAL' && <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+                          {item.bottleneckSeverity === 'STABLE' && <ShieldCheck className="w-3 h-3 text-sky-400" />}
+                          <span>{item.conditionLabel}</span>
+                        </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-0.5">
                         {item.persona.role} · <span className="font-mono text-slate-400">{item.persona.email}</span>
@@ -692,14 +796,14 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                   <div className="flex items-center gap-3 text-right self-end sm:self-center font-mono">
                     <div>
                       <span className="text-xs text-slate-400 block font-sans">Eficacia</span>
-                      <span className={`text-sm font-black ${item.rate >= 75 ? 'text-emerald-400' : (item.rate >= 50 ? 'text-blue-400' : 'text-red-400')}`}>
+                      <span className={`text-sm font-black ${item.rate >= 75 ? 'text-emerald-400' : (item.rate >= 60 ? 'text-sky-400' : (item.rate >= 40 ? 'text-amber-400' : 'text-red-400'))}`}>
                         {item.rate}%
                       </span>
                     </div>
                     <div className="h-6 w-px bg-white/10" />
                     <div>
                       <span className="text-xs text-slate-400 block font-sans">Vencidas</span>
-                      <span className={`text-sm font-black ${item.overdue > 0 ? 'text-red-400' : 'text-slate-400'}`}>
+                      <span className={`text-sm font-black ${item.overdue >= 3 ? 'text-red-400' : item.overdue > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
                         {item.overdue}
                       </span>
                     </div>
@@ -765,12 +869,12 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                 {/* Diagnostic Footer */}
                 <div className="mt-2.5 pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-400">
                   <div className="flex items-center gap-1.5">
-                    <Activity className={`w-3.5 h-3.5 ${item.isBottleneck ? 'text-red-400' : 'text-emerald-400'}`} />
-                    <span className={item.isBottleneck ? 'text-red-300 font-semibold' : 'text-slate-300'}>
+                    <Activity className={`w-3.5 h-3.5 shrink-0 ${conditionTheme.footerIcon}`} />
+                    <span className={conditionTheme.footerText}>
                       {item.bottleneckDiagnostic}
                     </span>
                   </div>
-                  <span className="font-mono text-slate-400">
+                  <span className="font-mono text-slate-400 shrink-0">
                     En curso: {item.inProgress} · Sin iniciar: {item.notStarted} · Pendientes: {formatMetricNumber(item.pending)}
                   </span>
                 </div>
@@ -790,9 +894,22 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
           <div className="flex items-center gap-2.5">
             <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
             <span className="text-slate-300">
-              <strong>Dictamen Operativo C-Level:</strong> {totalBottlenecks > 0
-                ? `Se recomienda que Gerencia General redistribuya las tareas con mora en Operaciones y reasigne recursos en la oficina central.`
-                : `Distribución de carga equilibrada sin cuellos de botella detectados en el período actual.`}
+              <strong>Dictamen Operativo C-Level:</strong>{' '}
+              {criticalCollaborators.length > 0
+                ? `Se detectaron ${criticalCollaborators.length} cuello(s) de botella crítico(s) en peligro (${criticalCollaborators
+                    .map((c) => c.persona.name)
+                    .join(', ')})${
+                    warningCollaborators.length > 0
+                      ? ` y ${warningCollaborators.length} puesto(s) en atención (${warningCollaborators
+                          .map((c) => c.persona.name)
+                          .join(', ')})`
+                      : ''
+                  }. Se recomienda redistribuir las tareas vencidas o reforzar los puestos en rojo.`
+                : warningCollaborators.length > 0
+                ? `Sin cuellos de botella críticos en peligro. Seguimiento preventivo sugerido en ${warningCollaborators
+                    .map((c) => c.persona.name)
+                    .join(', ')}.`
+                : `Distribución de carga saludable y equilibrada: todos los puestos se encuentran en condición Óptima o Estable.`}
             </span>
           </div>
           <button
@@ -832,11 +949,22 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                 <th className="py-3 px-4 text-center">En Curso</th>
                 <th className="py-3 px-4 text-center">Pendientes Totales</th>
                 <th className="py-3 px-4 text-center">Vencidas</th>
+                <th className="py-3 px-4 text-center">Condición</th>
                 <th className="py-3 px-4 text-right">Eficacia</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1e2433]">
-              {collaboratorWorkloadRaw.map((row) => (
+              {collaboratorWorkloadRaw.map((row) => {
+                const rowBadgeClass =
+                  row.bottleneckSeverity === 'CRITICAL'
+                    ? 'bg-red-950/90 text-red-200 border-red-500/80'
+                    : row.bottleneckSeverity === 'WARNING'
+                    ? 'bg-amber-950/90 text-amber-200 border-amber-500/70'
+                    : row.bottleneckSeverity === 'OPTIMAL'
+                    ? 'bg-emerald-950/90 text-emerald-200 border-emerald-500/70'
+                    : 'bg-sky-950/90 text-sky-200 border-sky-600/70';
+
+                return (
                 <tr key={row.persona.id} className="hover:bg-[#161b26] transition-colors">
                   <td className="py-3.5 px-4 whitespace-nowrap">
                     <div className="flex items-center gap-2 font-bold text-white">
@@ -874,8 +1002,16 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                     {formatMetricNumber(row.pending)}
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-center font-mono">
-                    <span className={row.overdue > 0 ? 'text-red-400 font-bold' : 'text-slate-500'}>
+                    <span className={row.overdue >= 3 ? 'text-red-400 font-bold' : row.overdue > 0 ? 'text-amber-400 font-bold' : 'text-emerald-400'}>
                       {row.overdue}
+                    </span>
+                  </td>
+                  <td className="py-3.5 px-4 whitespace-nowrap text-center">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${rowBadgeClass}`}
+                      title={row.bottleneckDiagnostic}
+                    >
+                      {row.conditionLabel}
                     </span>
                   </td>
                   <td className="py-3.5 px-4 whitespace-nowrap text-right">
@@ -885,7 +1021,7 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                           className="h-full rounded-full transition-all"
                           style={{
                             width: `${row.rate}%`,
-                            backgroundColor: row.rate >= 75 ? '#10B981' : (row.rate >= 50 ? '#3B82F6' : '#EF4444')
+                            backgroundColor: row.rate >= 75 ? '#10B981' : (row.rate >= 60 ? '#38BDF8' : (row.rate >= 40 ? '#F59E0B' : '#EF4444'))
                           }}
                         />
                       </div>
@@ -895,7 +1031,8 @@ export const ExecutiveReportsView: React.FC<ExecutiveReportsViewProps> = ({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
