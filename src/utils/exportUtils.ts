@@ -3,6 +3,7 @@ import {
   ClientBillingItem,
   EmployeeSalaryItem,
   FixedExpenseItem,
+  OclExpenseItem,
   BankExpenseItem,
   ClientProfitabilityItem,
   parseFlexibleHours,
@@ -255,6 +256,31 @@ export function exportFixedExpensesToCSV(fixedExpenses: FixedExpenseItem[], peri
   const watermarkHeader = `# INVICT SECURITY SOLUTIONS S.A. - GASTOS FIJOS SOCIETARIOS - PERÍODO: ${period}\n`;
   const csvContent = '\uFEFF' + watermarkHeader + headers.map(escapeCSV).join(';') + '\n' + rows.join('\n');
   downloadFile(csvContent, fileName || `INVICT_Gastos_Fijos_${period}.csv`, 'text/csv;charset=utf-8;');
+}
+
+export function exportOclExpensesToCSV(oclExpenses: OclExpenseItem[], period: string = '2026-10', fileName?: string) {
+  const headers = [
+    '#',
+    'Persona',
+    'Estado',
+    'Total a Pagar ($)',
+    'Pago / Pendiente',
+    'Observaciones',
+  ];
+
+  const rows = oclExpenses.map((o, idx) => [
+    escapeCSV(idx + 1),
+    escapeCSV(o.personName || ''),
+    escapeCSV(o.caseStatus),
+    escapeCSV(Math.max(0, Number(o.amount) || 0)),
+    escapeCSV(o.paymentStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE'),
+    escapeCSV(o.observations || ''),
+  ].join(';'));
+
+  const totalAmount = oclExpenses.reduce((acc, o) => acc + Math.max(0, Number(o.amount) || 0), 0);
+  const watermarkHeader = `# INVICT SECURITY SOLUTIONS S.A. - PLANILLA O.C.L - PERÍODO: ${period} | TOTAL: $${totalAmount}\n`;
+  const csvContent = '\uFEFF' + watermarkHeader + headers.map(escapeCSV).join(';') + '\n' + rows.join('\n');
+  downloadFile(csvContent, fileName || `INVICT_OCL_${period}.csv`, 'text/csv;charset=utf-8;');
 }
 
 export function exportBankExpensesToCSV(bankExpenses: BankExpenseItem[], period: string = '2026-10', fileName?: string) {

@@ -1479,6 +1479,7 @@ function generateFallbackBonoResponse(
         `   • Ingresos: $ ${metrics.totalIncome.toLocaleString('es-AR')}\n` +
         `   • Costos Directos: $ ${metrics.totalDirectCosts.toLocaleString('es-AR')}\n` +
         `   • Gastos Fijos: $ ${metrics.totalFixedExpenses.toLocaleString('es-AR')}\n` +
+        `   • O.C.L: $ ${(metrics.totalOclExpenses || 0).toLocaleString('es-AR')} (${metrics.countOclExpenses || 0} caso/s)\n` +
         `   • Margen Neto: $ ${metrics.globalNetMargin.toLocaleString('es-AR')}\n\n` +
         `4. **Distribución de Costos:**\n` +
         `   • Sueldos & Cargas Directas de Vigilancia representan el rubro principal (~62%), seguido por Retiros Directorio ($ 800.000) y Alquiler de Sede ($ 450.000).\n\n` +

@@ -124,8 +124,9 @@ ESTADO FINANCIERO GERENCIAL EN TIEMPO REAL (PERÍODO ${currentPeriod}):
 - Total Gastos Fijos Registrados: $${metrics.totalFixedExpenses.toLocaleString('es-AR')} (${metrics.countFixedExpenses} rubros).
 - Total Gastos Fijos PENDIENTES DE PAGO (Impagos): $${(metrics.unpaidFixedExpensesAmount || 0).toLocaleString('es-AR')} (${metrics.unpaidFixedExpensesCount || 0} impagos):
   ${unpaidFixedList.join(', ') || 'Ninguno impago'}
+- Total O.C.L (Gastos Variables): $${(metrics.totalOclExpenses || 0).toLocaleString('es-AR')} (${metrics.countOclExpenses || 0} casos · Pagado: $${(metrics.paidOclExpensesAmount || 0).toLocaleString('es-AR')} · Pendiente: $${(metrics.pendingOclExpensesAmount || 0).toLocaleString('es-AR')}).
 - Total Gastos Bancarios & Débitos: $${metrics.totalBankExpenses.toLocaleString('es-AR')}.
-- TOTAL GASTOS MENSUALES CONSOLIDADOS (Sueldos + Fijos + Bancos): $${metrics.totalAllCosts.toLocaleString('es-AR')}.
+- TOTAL GASTOS MENSUALES CONSOLIDADOS (Sueldos + Fijos + O.C.L + Bancos): $${metrics.totalAllCosts.toLocaleString('es-AR')}.
 - Margen Neto Global Libre C-Level: $${metrics.globalNetMargin.toLocaleString('es-AR')} (${metrics.globalNetMarginPercent}% de rentabilidad neta).
 - Clientes con Facturas Impagas (Cuentas a cobrar pendientes): $${metrics.totalUnpaidAmount.toLocaleString('es-AR')} (${metrics.unpaidInvoicesCount} facturas):
   ${unpaidInvoicesList.join(', ') || 'Todas las facturas cobradas'}
@@ -566,12 +567,13 @@ export function matchDirectProcedureOrCommand(
     ) {
       const monthData = getManagerialMonthData(currentPeriod);
       const metrics = calculateManagerialMetrics(currentPeriod, monthData);
-      const totalMonthly = metrics.totalDirectCosts + metrics.totalFixedExpenses + metrics.totalBankExpenses;
+      const totalMonthly = metrics.totalAllCosts;
 
       return (
         `Estimada Gerencia: El **total de gastos mensuales consolidados** para **${formatPeriodName(currentPeriod)}** asciende a **$${totalMonthly.toLocaleString('es-AR')}**, con el siguiente desglose exacto:\n\n` +
         `• 💼 **Costos Directos (Sueldos Netos de Guardias):** **$${metrics.totalDirectCosts.toLocaleString('es-AR')}** (${monthData.salaries.length} colaboradores)\n` +
         `• 🏢 **Gastos Fijos Societarios Registrados:** **$${metrics.totalFixedExpenses.toLocaleString('es-AR')}** (${metrics.countFixedExpenses} conceptos)\n` +
+        `• ⚖️ **O.C.L (Gastos Variables):** **$${(metrics.totalOclExpenses || 0).toLocaleString('es-AR')}** (${metrics.countOclExpenses || 0} caso/s)\n` +
         `• 🏛️ **Gastos Bancarios & Débitos:** **$${metrics.totalBankExpenses.toLocaleString('es-AR')}** (${monthData.bankExpenses.length} débitos y comisiones)\n` +
         `• ━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
         `• 💰 **TOTAL EGRESOS MENSUALES:** **$${totalMonthly.toLocaleString('es-AR')}**\n\n` +

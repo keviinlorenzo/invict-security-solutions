@@ -30,7 +30,8 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
-  Users
+  Users,
+  Scale
 } from 'lucide-react';
 import {
   calculateManagerialMetrics,
@@ -49,6 +50,8 @@ import {
   ManagerialMonthData,
   EmployeeSalaryItem,
   FixedExpenseItem,
+  OclExpenseItem,
+  OclCaseStatus,
   BankExpenseItem,
   ClientBillingItem,
   YearEndWithdrawalItem,
@@ -62,6 +65,7 @@ import {
   exportClientsToCSV,
   exportSalariesToCSV,
   exportFixedExpensesToCSV,
+  exportOclExpensesToCSV,
   exportBankExpensesToCSV,
   exportProfitabilityToCSV
 } from '../utils/exportUtils';
@@ -69,6 +73,7 @@ import {
   exportClientsToPDF,
   exportSalariesToPDF,
   exportFixedExpensesToPDF,
+  exportOclExpensesToPDF,
   exportBankExpensesToPDF,
   exportProfitabilityToPDF
 } from '../utils/pdfExportUtils';
@@ -193,7 +198,7 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
   isReadOnly = false,
 }) => {
   const [activeSheetTab, setActiveSheetTab] = useState<
-    'clientes' | 'sueldos' | 'gastos_fijos' | 'gastos_bancarios' | 'rentabilidad' | 'alertas' | 'resumen'
+    'clientes' | 'sueldos' | 'gastos_fijos' | 'ocl' | 'gastos_bancarios' | 'rentabilidad' | 'alertas' | 'resumen'
   >('clientes');
 
   // Interactive live state of sheets
@@ -253,6 +258,10 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
 
   const [fixedStatusFilter, setFixedStatusFilter] = useState<'TODOS' | 'PAGO' | 'IMPAGO'>('TODOS');
   const [fixedSearch, setFixedSearch] = useState('');
+
+  const [oclCaseStatusFilter, setOclCaseStatusFilter] = useState<'TODOS' | OclCaseStatus>('TODOS');
+  const [oclPaymentFilter, setOclPaymentFilter] = useState<'TODOS' | 'PAGADO' | 'PENDIENTE'>('TODOS');
+  const [oclSearch, setOclSearch] = useState('');
 
   const [bankNameFilter, setBankNameFilter] = useState<string>('TODOS');
   const [bankStatusFilter, setBankStatusFilter] = useState<'TODOS' | 'PAGO' | 'IMPAGO'>('TODOS');
@@ -320,6 +329,15 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
     pendingSacCount,
     totalDirectCosts,
     totalFixedExpenses,
+    totalOclExpenses,
+    countOclExpenses,
+    paidOclExpensesAmount,
+    paidOclExpensesCount,
+    pendingOclExpensesAmount,
+    pendingOclExpensesCount,
+    oclNoIniciadoCount,
+    oclLegalesCount,
+    oclPorPagarCount,
     totalBankExpenses,
     totalAllCosts,
     globalNetMargin,
@@ -990,9 +1008,93 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
     }
   };
 
+  // -------------------------------------------------------------
+  // 4. O.C.L - GASTOS VARIABLES / LEGALES (RESTAN AL MARGEN NETO)
+  // -------------------------------------------------------------
+  const oclList = sheetsData.oclExpenses || [];
+
+  const handleOclFieldChange = (
+    index: number,
+    field: keyof OclExpenseItem,
+    value: string | number
+  ) => {
+    if (isReadOnly) return;
+    const updated = [...oclList];
+    const item = { ...updated[index] };
+
+    if (field === 'personName') {
+      item.personName = String(value);
+    } else if (field === 'caseStatus') {
+      item.caseStatus = value as OclCaseStatus;
+    } else if (field === 'amount') {
+      item.amount = Math.max(0, parseFloat(String(value)) || 0);
+    } else if (field === 'paymentStatus') {
+      item.paymentStatus = value as 'PAGADO' | 'PENDIENTE';
+    } else if (field === 'observations') {
+      item.observations = String(value);
+    }
+
+    item.updatedAt = Date.now();
+    updated[index] = item;
+    updateAndSaveData({ ...sheetsData, oclExpenses: updated });
+    if (field === 'paymentStatus' && onNotify) {
+      onNotify(`O.C.L de "${item.personName || 'Persona'}" marcado como ${value}.`);
+    }
+  };
+
+  const handleAddOclRow = () => {
+    if (isReadOnly) return;
+    const now = Date.now();
+    const newRow: OclExpenseItem = {
+      id: `ocl-${currentPeriod}-${now}`,
+      personName: '',
+      caseStatus: 'NO INICIADO',
+      amount: 0,
+      paymentStatus: 'PENDIENTE',
+      observations: '',
+      updatedAt: now,
+    };
+    const updated = [...oclList, newRow];
+    updateAndSaveData({ ...sheetsData, oclExpenses: updated });
+    if (onNotify) onNotify('Nuevo registro agregado a la planilla O.C.L.');
+  };
+
+  const handleDeleteOclRow = (index: number) => {
+    if (isReadOnly) return;
+    const removed = oclList[index];
+    if (
+      !window.confirm(
+        `¿Deseas eliminar el registro O.C.L de "${removed?.personName || `Caso #${index + 1}`}"?`
+      )
+    ) {
+      return;
+    }
+    const updated = oclList.filter((_, i) => i !== index);
+    const deletedItemIds = Array.from(
+      new Set([...(sheetsData.deletedItemIds || []), ...(removed?.id ? [removed.id] : [])])
+    );
+    updateAndSaveData({ ...sheetsData, oclExpenses: updated, deletedItemIds });
+    if (onNotify) onNotify(`Registro O.C.L de "${removed?.personName || 'Persona'}" eliminado.`);
+  };
+
+  const filteredOclExpenses = useMemo(() => {
+    return oclList.filter((o) => {
+      if (oclCaseStatusFilter !== 'TODOS' && o.caseStatus !== oclCaseStatusFilter) return false;
+      if (oclPaymentFilter !== 'TODOS' && o.paymentStatus !== oclPaymentFilter) return false;
+      if (oclSearch.trim()) {
+        const q = oclSearch.toLowerCase();
+        const mPerson = (o.personName || '').toLowerCase().includes(q);
+        const mObs = (o.observations || '').toLowerCase().includes(q);
+        const mState = (o.caseStatus || '').toLowerCase().includes(q);
+        if (!mPerson && !mObs && !mState) return false;
+      }
+      return true;
+    });
+  }, [oclList, oclCaseStatusFilter, oclPaymentFilter, oclSearch]);
+
   // Copy Plain Text Table
   const handleCopyPlainText = (
-    type: 'gastos_fijos' | 'sueldos' | 'clientes' | 'gastos_bancarios' | 'rentabilidad' | 'resumen' | 'todas'
+    type: 'gastos_fijos' | 'ocl' | 'sueldos' | 'clientes' | 'gastos_bancarios' | 'rentabilidad' | 'resumen' | 'todas'
   ) => {
     const text = generatePlainTextTable(type, currentPeriod);
     setPlainTextPreview(text);
@@ -1251,7 +1353,7 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
         <div
           onClick={() => setActiveSheetTab('gastos_fijos')}
           className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-            activeSheetTab === 'gastos_fijos' || activeSheetTab === 'gastos_bancarios'
+            activeSheetTab === 'gastos_fijos' || activeSheetTab === 'ocl' || activeSheetTab === 'gastos_bancarios'
               ? 'bg-[#182030] border-purple-500/60 ring-1 ring-purple-500/30'
               : 'bg-[#121620] border-[#22293b] hover:border-[#333e57]'
           }`}
@@ -1284,6 +1386,12 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
               <span className="text-emerald-400">Pagados: {formatCurrencyARS(metrics.paidFixedExpensesAmount || 0)}</span>
               <span className="text-cyan-400">Bancos: {formatCurrencyARS(totalBankExpenses)}</span>
             </div>
+            {(totalOclExpenses > 0 || countOclExpenses > 0) && (
+              <div className="flex items-center justify-between text-orange-300 pt-0.5 border-t border-orange-900/40 mt-0.5">
+                <span className="font-semibold">O.C.L ({countOclExpenses} caso{countOclExpenses === 1 ? '' : 's'}):</span>
+                <span className="font-bold">{formatCurrencyARS(totalOclExpenses)}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1346,10 +1454,11 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
             { id: 'clientes', label: '1. Clientes (Facturación)', count: sheetsData.clientBilling.length },
             { id: 'sueldos', label: '2. Sueldos Personal', count: sheetsData.salaries.length },
             { id: 'gastos_fijos', label: '3. Gastos Fijos', count: sheetsData.fixedExpenses.length },
-            { id: 'gastos_bancarios', label: '4. Gastos Bancarios', count: (sheetsData.bankExpenses || []).length },
-            { id: 'rentabilidad', label: '5. Rentabilidad por Cliente', count: profitability.length },
-            { id: 'alertas', label: '6. Alertas de Cobranza', count: unpaidInvoices.length, isAlert: unpaidInvoices.length > 0 },
-            { id: 'resumen', label: '7. Resumen General', count: generalSummary.length },
+            { id: 'ocl', label: '4. O.C.L', count: oclList.length },
+            { id: 'gastos_bancarios', label: '5. Gastos Bancarios', count: (sheetsData.bankExpenses || []).length },
+            { id: 'rentabilidad', label: '6. Rentabilidad por Cliente', count: profitability.length },
+            { id: 'alertas', label: '7. Alertas de Cobranza', count: unpaidInvoices.length, isAlert: unpaidInvoices.length > 0 },
+            { id: 'resumen', label: '8. Resumen General', count: generalSummary.length },
           ].map((tab) => {
             const isActive = activeSheetTab === tab.id;
             return (
@@ -2565,7 +2674,385 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
       )}
 
       {/* ============================================================== */}
-      {/* SHEET 4: GASTOS BANCARIOS (NEW SHEET) */}
+      {/* SHEET 4: O.C.L (GASTOS VARIABLES - RESTA AL MARGEN NETO) */}
+      {/* ============================================================== */}
+      {activeSheetTab === 'ocl' && (
+        <div className="space-y-4 animate-in fade-in">
+          <div className="p-4 rounded-2xl bg-[#121620] border border-[#22293b] shadow space-y-4">
+            {/* Header & Action Buttons */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-orange-400" />
+                  <span>Planilla Interactiva: O.C.L</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Control de casos O.C.L del período (gasto variable eventual): seguimiento de estado (No iniciado, Legales, Por pagar), monto a abonar y estado de pago. Todo importe cargado se descuenta automáticamente del <strong>Margen Neto</strong> y se refleja en las estadísticas.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => exportOclExpensesToCSV(filteredOclExpenses, currentPeriod)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1b2333] hover:bg-[#242f45] text-slate-200 font-bold text-xs border border-[#2e3b54] shadow transition-all cursor-pointer active:scale-95"
+                  title="Exportar los registros O.C.L filtrados a CSV"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Exportar CSV (Filtrado)</span>
+                </button>
+
+                <button
+                  onClick={() => exportOclExpensesToPDF(filteredOclExpenses, currentPeriod)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1b2333] hover:bg-[#242f45] text-slate-200 font-bold text-xs border border-[#2e3b54] shadow transition-all cursor-pointer active:scale-95"
+                  title="Exportar los registros O.C.L filtrados a PDF oficial C-Level"
+                >
+                  <FileText className="w-3.5 h-3.5 text-red-400" />
+                  <span>Exportar PDF (Filtrado)</span>
+                </button>
+
+                {!isReadOnly && (
+                  <button
+                    onClick={handleAddOclRow}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs shadow transition-all cursor-pointer active:scale-95"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Agregar Caso O.C.L</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* KPI Summary Cards for O.C.L */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#0e131e] border border-[#222c42]">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                  Total Casos O.C.L ({currentPeriod})
+                </span>
+                <div className="text-xl font-black font-mono text-white mt-0.5">
+                  {countOclExpenses}
+                </div>
+                <span className="text-[10px] text-slate-400 font-mono">
+                  {oclNoIniciadoCount} No inic. · {oclLegalesCount} Legales · {oclPorPagarCount} Por pagar
+                </span>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0e131e] border border-orange-700/50">
+                <span className="text-[10px] font-bold uppercase text-orange-400 block">
+                  Total a Pagar O.C.L
+                </span>
+                <div className="text-xl font-black font-mono text-orange-300 mt-0.5">
+                  {formatCurrencyARS(totalOclExpenses)}
+                </div>
+                <span className="text-[10px] text-orange-300/75 font-sans">
+                  Resta directamente al Margen Neto
+                </span>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0e131e] border border-emerald-800/50">
+                <span className="text-[10px] font-bold uppercase text-emerald-400 block">
+                  Abonado (Pagado)
+                </span>
+                <div className="text-xl font-black font-mono text-emerald-300 mt-0.5">
+                  {formatCurrencyARS(paidOclExpensesAmount)}
+                </div>
+                <span className="text-[10px] text-emerald-300/80 font-mono">
+                  {paidOclExpensesCount} caso{paidOclExpensesCount === 1 ? '' : 's'} pagado{paidOclExpensesCount === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0e131e] border border-amber-700/50">
+                <span className="text-[10px] font-bold uppercase text-amber-400 block">
+                  Resta por Pagar (Pendiente)
+                </span>
+                <div className="text-xl font-black font-mono text-amber-300 mt-0.5">
+                  {formatCurrencyARS(pendingOclExpensesAmount)}
+                </div>
+                <span className="text-[10px] text-amber-300/80 font-mono">
+                  {pendingOclExpensesCount} caso{pendingOclExpensesCount === 1 ? '' : 's'} pendiente{pendingOclExpensesCount === 1 ? '' : 's'}
+                </span>
+              </div>
+            </div>
+
+            {/* Search & Filter Toolbar */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pb-3 border-b border-[#1f2738]">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={oclSearch}
+                  onChange={(e) => setOclSearch(e.target.value)}
+                  placeholder="Buscar por persona, estado u observaciones..."
+                  className="w-full bg-[#161c28] border border-[#283349] focus:border-orange-500 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 font-semibold text-[11px] flex items-center gap-1">
+                    <Filter className="w-3 h-3" /> Estado:
+                  </span>
+                  {(['TODOS', 'NO INICIADO', 'LEGALES', 'POR PAGAR'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setOclCaseStatusFilter(st)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                        oclCaseStatusFilter === st
+                          ? 'bg-orange-600 text-white shadow'
+                          : 'bg-[#161c28] text-slate-400 hover:text-white border border-[#242e42]'
+                      }`}
+                    >
+                      {st === 'TODOS'
+                        ? 'Todos'
+                        : st === 'NO INICIADO'
+                        ? 'No iniciado'
+                        : st === 'LEGALES'
+                        ? 'Legales'
+                        : 'Por pagar'}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 font-semibold text-[11px]">Pago:</span>
+                  {(['TODOS', 'PAGADO', 'PENDIENTE'] as const).map((pst) => (
+                    <button
+                      key={pst}
+                      type="button"
+                      onClick={() => setOclPaymentFilter(pst)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                        oclPaymentFilter === pst
+                          ? 'bg-blue-600 text-white shadow'
+                          : 'bg-[#161c28] text-slate-400 hover:text-white border border-[#242e42]'
+                      }`}
+                    >
+                      {pst === 'TODOS' ? 'Todos' : pst}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive O.C.L Spreadsheet Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#161b26] border-b border-[#252c3e] text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                    <th className="py-2.5 px-2.5 text-center w-10">#</th>
+                    <th className="py-2.5 px-3 min-w-[220px]">Persona</th>
+                    <th className="py-2.5 px-3 text-center min-w-[155px]">Estado</th>
+                    <th className="py-2.5 px-3 text-right min-w-[160px] text-orange-300">Total a Pagar ($)</th>
+                    <th className="py-2.5 px-3 text-center min-w-[130px]">Pago / Pendiente</th>
+                    <th className="py-2.5 px-3 min-w-[240px]">Observaciones</th>
+                    {!isReadOnly && <th className="py-2.5 px-2 text-center w-24">Acciones</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1e2433] font-mono">
+                  {filteredOclExpenses.map((ocl, visibleIdx) => {
+                    const originalIdx = oclList.findIndex((o) => o.id === ocl.id);
+                    const isPaid = ocl.paymentStatus === 'PAGADO';
+                    const stateColorClass =
+                      ocl.caseStatus === 'LEGALES'
+                        ? 'bg-rose-950/80 text-rose-300 border-rose-700/70'
+                        : ocl.caseStatus === 'POR PAGAR'
+                        ? 'bg-amber-950/80 text-amber-300 border-amber-700/70'
+                        : 'bg-slate-800/80 text-slate-300 border-slate-600/70';
+
+                    return (
+                      <tr key={ocl.id} className="hover:bg-[#161b26]/70 transition-colors">
+                        {/* 1. Enumeración */}
+                        <td className="py-2 px-2.5 text-center text-slate-400 font-bold">
+                          {visibleIdx + 1}
+                        </td>
+
+                        {/* 2. Persona */}
+                        <td className="py-2 px-3 font-sans">
+                          <input
+                            type="text"
+                            disabled={isReadOnly}
+                            value={ocl.personName}
+                            onChange={(e) => handleOclFieldChange(originalIdx, 'personName', e.target.value)}
+                            placeholder="Apellido y Nombre..."
+                            className="w-full bg-[#161c28] disabled:bg-transparent border border-[#263148] disabled:border-transparent focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold focus:outline-none transition-colors"
+                          />
+                        </td>
+
+                        {/* 3. Estado (No iniciado / Legales / Por pagar) */}
+                        <td className="py-2 px-3 text-center font-sans">
+                          <select
+                            disabled={isReadOnly}
+                            value={ocl.caseStatus}
+                            onChange={(e) => handleOclFieldChange(originalIdx, 'caseStatus', e.target.value)}
+                            className={`w-full px-2.5 py-1.5 rounded-lg text-[11px] font-bold uppercase border focus:outline-none cursor-pointer transition-colors ${stateColorClass}`}
+                          >
+                            <option value="NO INICIADO" className="bg-[#121620] text-slate-200">
+                              No iniciado
+                            </option>
+                            <option value="LEGALES" className="bg-[#121620] text-rose-300">
+                              Legales
+                            </option>
+                            <option value="POR PAGAR" className="bg-[#121620] text-amber-300">
+                              Por pagar
+                            </option>
+                          </select>
+                        </td>
+
+                        {/* 4. Total a Pagar ($) */}
+                        <td className="py-2 px-3 text-right">
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-orange-400/80 text-xs">$</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1000"
+                              disabled={isReadOnly}
+                              value={ocl.amount}
+                              onChange={(e) => handleOclFieldChange(originalIdx, 'amount', e.target.value)}
+                              className="w-full bg-[#161c28] disabled:bg-transparent border border-orange-900/50 disabled:border-transparent focus:border-orange-400 rounded-lg pl-6 pr-2.5 py-1.5 text-xs text-orange-200 text-right font-bold focus:outline-none transition-colors"
+                            />
+                          </div>
+                        </td>
+
+                        {/* 5. Pago / Pendiente */}
+                        <td className="py-2 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() =>
+                              handleOclFieldChange(
+                                originalIdx,
+                                'paymentStatus',
+                                isPaid ? 'PENDIENTE' : 'PAGADO'
+                              )
+                            }
+                            className={`w-full px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer active:scale-95 ${
+                              isPaid
+                                ? 'bg-emerald-950/90 hover:bg-emerald-900 text-emerald-300 border-emerald-600/70'
+                                : 'bg-amber-950/90 hover:bg-amber-900 text-amber-300 border-amber-700/70'
+                            }`}
+                            title="Clic para alternar entre PAGADO y PENDIENTE"
+                          >
+                            {isPaid ? 'PAGADO' : 'PENDIENTE'}
+                          </button>
+                        </td>
+
+                        {/* 6. Observaciones */}
+                        <td className="py-2 px-3 font-sans">
+                          <input
+                            type="text"
+                            disabled={isReadOnly}
+                            value={ocl.observations}
+                            onChange={(e) => handleOclFieldChange(originalIdx, 'observations', e.target.value)}
+                            placeholder="Observaciones, acuerdo, fecha de audiencia o pago..."
+                            className="w-full bg-[#161c28] disabled:bg-transparent border border-[#263148] disabled:border-transparent focus:border-orange-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none transition-colors"
+                          />
+                        </td>
+
+                        {/* 7. Acciones */}
+                        {!isReadOnly && (
+                          <td className="py-2 px-2 text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleManualSaveToCloud(
+                                    `Gerencia General guardó O.C.L de "${ocl.personName || `Caso #${visibleIdx + 1}`}"`
+                                  )
+                                }
+                                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-900/60 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-600/60 font-bold text-[10px] font-sans transition-all cursor-pointer active:scale-95"
+                                title="Guardar esta fila y sincronizar en la nube"
+                              >
+                                <Save className="w-3.5 h-3.5" />
+                                <span>Guardar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteOclRow(originalIdx)}
+                                className="p-1 rounded text-slate-500 hover:text-red-400 hover:bg-red-950/30 transition-colors cursor-pointer"
+                                title="Eliminar caso O.C.L"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+
+                  {filteredOclExpenses.length === 0 && (
+                    <tr>
+                      <td colSpan={isReadOnly ? 6 : 7} className="py-10 text-center text-slate-400 text-xs font-sans">
+                        <Scale className="w-8 h-8 text-orange-500/40 mx-auto mb-2" />
+                        <p className="font-semibold text-slate-300">
+                          No hay casos O.C.L registrados en {formatPeriodName(currentPeriod)}.
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Si este mes corresponde cargar uno o más casos O.C.L, hacé clic en <strong>+ Agregar Caso O.C.L</strong>.
+                        </p>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-[#151a26] border-t-2 border-[#263148] font-mono font-bold text-xs">
+                    <td colSpan={3} className="py-3 px-3 text-white uppercase font-sans">
+                      TOTAL O.C.L FILTRADO ({filteredOclExpenses.length} caso{filteredOclExpenses.length === 1 ? '' : 's'})
+                    </td>
+                    <td className="py-3 px-3 text-right text-orange-300 text-sm">
+                      {formatCurrencyARS(
+                        filteredOclExpenses.reduce((acc, o) => acc + Math.max(0, Number(o.amount) || 0), 0)
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-center text-[10px] font-sans text-slate-300">
+                      {filteredOclExpenses.filter((o) => o.paymentStatus === 'PAGADO').length} pag. /{' '}
+                      {filteredOclExpenses.filter((o) => o.paymentStatus !== 'PAGADO').length} pend.
+                    </td>
+                    <td colSpan={isReadOnly ? 1 : 2}></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {!isReadOnly && (
+              <div className="pt-3 border-t border-[#1f2738] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    Al terminar de cargar o actualizar casos O.C.L, presioná <strong>Guardar Información en la Nube</strong> para asegurar el respaldo inmediato.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleManualSaveToCloud()}
+                  disabled={saveStatus === 'saving'}
+                  className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs border border-emerald-400/80 shadow-lg transition-all cursor-pointer active:scale-95 shrink-0"
+                >
+                  {saveStatus === 'saving' ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Guardando en la nube...</span>
+                    </>
+                  ) : saveStatus === 'saved' && !hasUnsavedChanges ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-white" />
+                      <span>✓ Guardado en la Nube {lastSavedAt ? `(${lastSavedAt})` : ''}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-4 h-4" />
+                      <span>Guardar Información en la Nube</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* SHEET 5: GASTOS BANCARIOS */}
       {/* ============================================================== */}
       {activeSheetTab === 'gastos_bancarios' && (
         <div className="space-y-4 animate-in fade-in">
@@ -3375,6 +3862,7 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                   const isFinal = idx === generalSummary.length - 1;
                   const isWithdrawalRow = item.concept.toLowerCase().includes('retiro de fin de año');
                   const isOpMarginRow = item.concept.toLowerCase().includes('margen operativo');
+                  const isOclRow = item.concept.startsWith('O.C.L');
                   return (
                     <div
                       key={item.concept}
@@ -3385,6 +3873,8 @@ export const ManagerialFinancialSheets: React.FC<ManagerialFinancialSheetsProps>
                             : 'bg-red-950/40 border-red-700/60 font-bold text-red-300'
                           : isWithdrawalRow
                           ? 'bg-amber-950/35 border-amber-700/60 text-amber-200'
+                          : isOclRow && item.amount > 0
+                          ? 'bg-orange-950/30 border-orange-700/50 text-orange-200'
                           : isOpMarginRow
                           ? 'bg-sky-950/30 border-sky-800/60 text-sky-200'
                           : 'bg-[#151923] border-[#22293a] text-slate-300'

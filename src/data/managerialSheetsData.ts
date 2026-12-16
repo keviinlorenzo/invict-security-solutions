@@ -18,6 +18,18 @@ export interface FixedExpenseItem {
   updatedAt?: number;
 }
 
+export type OclCaseStatus = 'NO INICIADO' | 'LEGALES' | 'POR PAGAR';
+
+export interface OclExpenseItem {
+  id: string;
+  personName: string;                    // Persona
+  caseStatus: OclCaseStatus;             // Estado: NO INICIADO | LEGALES | POR PAGAR
+  amount: number;                        // Total a pagar ($)
+  paymentStatus: 'PAGADO' | 'PENDIENTE'; // Pago / Pendiente
+  observations: string;                  // Observaciones
+  updatedAt?: number;
+}
+
 export interface BankExpenseItem {
   id: string;
   bank: string; // e.g. "Banco Galicia", "Banco Macro", "Banco Santander", "Banco Nación", "BBVA", "Otro"
@@ -217,6 +229,7 @@ export interface ManagerialMonthData {
   period: string; // '2026-10'
   isClosed: boolean;
   fixedExpenses: FixedExpenseItem[];
+  oclExpenses?: OclExpenseItem[]; // Gastos variables O.C.L (restan al margen neto del mes)
   bankExpenses: BankExpenseItem[];
   salaries: EmployeeSalaryItem[];
   clientBilling: ClientBillingItem[];
@@ -558,6 +571,9 @@ export function isMockTemplateManagerialSheet(data: ManagerialMonthData | null |
  * Normaliza fórmulas de horas/IVA/neto y orden alfabético en una planilla mensual.
  */
 function normalizeManagerialMonthData(parsed: ManagerialMonthData): ManagerialMonthData {
+  if (!Array.isArray(parsed.oclExpenses)) {
+    parsed.oclExpenses = [];
+  }
   if (!parsed.bankExpenses) {
     parsed.bankExpenses = [];
   }
@@ -726,13 +742,17 @@ export function cloneManagerialSheetForNewPeriod(
     };
   });
 
-  // 4. Gastos Bancarios (son movimientos variables del extracto de cada mes -> el nuevo mes inicia limpio)
+  // 4. O.C.L (son gastos variables que no todos los meses aparecen -> el nuevo mes inicia limpio)
+  const clonedOcl: OclExpenseItem[] = [];
+
+  // 5. Gastos Bancarios (son movimientos variables del extracto de cada mes -> el nuevo mes inicia limpio)
   const clonedBank: BankExpenseItem[] = [];
 
   return {
     period: targetPeriod,
     isClosed: false,
     fixedExpenses: clonedFixed,
+    oclExpenses: clonedOcl,
     bankExpenses: clonedBank,
     salaries: clonedSalaries,
     clientBilling: clonedClients,
@@ -835,6 +855,7 @@ export function getManagerialMonthData(period: string = getCurrentPeriodString()
       id: `fx-${period}-${i + 1}`,
       status: 'IMPAGO',
     })),
+    oclExpenses: [],
     bankExpenses: [],
     salaries: INITIAL_OCTOBER_DATA.salaries.map((s, i) => ({
       ...s,
@@ -946,6 +967,7 @@ export function mergeManagerialMonthData(
     mergeList(localData.salaries, remoteData.salaries)
   );
   const mergedFixed = mergeList(localData.fixedExpenses, remoteData.fixedExpenses);
+  const mergedOcl = mergeList(localData.oclExpenses || [], remoteData.oclExpenses || []);
   const mergedBank = mergeList(localData.bankExpenses, remoteData.bankExpenses);
   const mergedClients = mergeList(localData.clientBilling, remoteData.clientBilling);
   const mergedWithdrawals = mergeList(localData.yearEndWithdrawals || [], remoteData.yearEndWithdrawals || []);
@@ -959,6 +981,7 @@ export function mergeManagerialMonthData(
     isClosed: Boolean(localData.isClosed || remoteData.isClosed),
     salaries: mergedSalaries,
     fixedExpenses: mergedFixed,
+    oclExpenses: mergedOcl,
     bankExpenses: mergedBank,
     clientBilling: mergedClients,
     yearEndWithdrawals: mergedWithdrawals,
@@ -1001,6 +1024,7 @@ export function saveManagerialMonthData(period: string, data: ManagerialMonthDat
           ...data,
           salaries: stampArr(data.salaries, prev.salaries),
           fixedExpenses: stampArr(data.fixedExpenses, prev.fixedExpenses),
+          oclExpenses: stampArr(data.oclExpenses || [], prev.oclExpenses || []),
           bankExpenses: stampArr(data.bankExpenses, prev.bankExpenses),
           clientBilling: stampArr(data.clientBilling, prev.clientBilling),
           yearEndWithdrawals: stampArr(data.yearEndWithdrawals || [], prev.yearEndWithdrawals || []),
@@ -1106,6 +1130,12 @@ export function resetMonthDataToZero(period: string = getCurrentPeriodString()):
       vatAmount: 0,
       withholdings: 0,
       status: 'IMPAGO',
+      updatedAt: now,
+    })),
+    oclExpenses: (current.oclExpenses || []).map(o => ({
+      ...o,
+      amount: 0,
+      paymentStatus: 'PENDIENTE',
       updatedAt: now,
     })),
     bankExpenses: (current.bankExpenses || []).map(b => ({
@@ -1214,6 +1244,7 @@ export function calculateClientProfitability(data: ManagerialMonthData): ClientP
   const salaries = data.salaries || [];
   const clientBilling = data.clientBilling || [];
   const fixedExpenses = data.fixedExpenses || [];
+  const oclExpenses = data.oclExpenses || [];
   const bankExpenses = data.bankExpenses || [];
   const isSacMonth = isSacPeriod(data.period);
 
@@ -1304,9 +1335,10 @@ export function calculateClientProfitability(data: ManagerialMonthData): ClientP
     0
   );
 
-  // Gastos societarios generales a prorratear (gastos fijos + bancarios + personal de base/supervisión general)
+  // Gastos societarios generales a prorratear (gastos fijos + O.C.L + bancarios + personal de base/supervisión general)
   const realTotalOverhead =
     fixedExpenses.reduce((acc, f) => acc + (f.amount || 0), 0) +
+    oclExpenses.reduce((acc, o) => acc + Math.max(0, Number(o.amount) || 0), 0) +
     bankExpenses.reduce((acc, b) => acc + (b.amount || 0), 0) +
     totalUnassignedSalariesCost;
 
@@ -1417,6 +1449,20 @@ export function calculateManagerialMetrics(
   const paidFixedExpensesAmount = paidFixed.reduce((acc, curr) => acc + (curr.amount || 0), 0);
   const paidFixedExpensesCount = paidFixed.length;
 
+  // Total Gastos Variables O.C.L (no aparecen todos los meses, restan al margen neto y se reflejan en estadísticas)
+  const oclExpensesList = data.oclExpenses || [];
+  const countOclExpenses = oclExpensesList.length;
+  const totalOclExpenses = oclExpensesList.reduce((acc, curr) => acc + Math.max(0, Number(curr.amount) || 0), 0);
+  const paidOclItems = oclExpensesList.filter(o => o.paymentStatus === 'PAGADO');
+  const paidOclExpensesCount = paidOclItems.length;
+  const paidOclExpensesAmount = paidOclItems.reduce((acc, curr) => acc + Math.max(0, Number(curr.amount) || 0), 0);
+  const pendingOclItems = oclExpensesList.filter(o => o.paymentStatus !== 'PAGADO');
+  const pendingOclExpensesCount = pendingOclItems.length;
+  const pendingOclExpensesAmount = Math.max(0, totalOclExpenses - paidOclExpensesAmount);
+  const oclNoIniciadoCount = oclExpensesList.filter(o => o.caseStatus === 'NO INICIADO').length;
+  const oclLegalesCount = oclExpensesList.filter(o => o.caseStatus === 'LEGALES').length;
+  const oclPorPagarCount = oclExpensesList.filter(o => o.caseStatus === 'POR PAGAR').length;
+
   // Total Gastos Bancarios Reales
   const totalBankExpenses = (data.bankExpenses || []).reduce((acc, curr) => acc + (curr.amount || 0), 0);
 
@@ -1436,7 +1482,7 @@ export function calculateManagerialMetrics(
   const pendingYearEndWithdrawalsAmount = Math.max(0, totalYearEndWithdrawals - paidYearEndWithdrawalsAmount);
 
   // Margen Operativo (antes del retiro de fin de año) y Margen Neto Final Real (después del retiro de diciembre)
-  const totalAllCosts = totalDirectCosts + totalFixedExpenses + totalBankExpenses;
+  const totalAllCosts = totalDirectCosts + totalFixedExpenses + totalOclExpenses + totalBankExpenses;
   const operatingNetMargin = totalIncome - totalAllCosts;
   const operatingNetMarginPercent = totalIncome > 0 ? Math.round((operatingNetMargin / totalIncome) * 100) : 0;
   const globalNetMargin = operatingNetMargin - totalYearEndWithdrawals;
@@ -1458,7 +1504,7 @@ export function calculateManagerialMetrics(
   const paidInvoicesCount = paidInvoices.length;
 
   // Distribución de Costos (Desglose porcentual)
-  const totalExpenditure = totalDirectCosts + totalFixedExpenses + totalBankExpenses;
+  const totalExpenditure = totalDirectCosts + totalFixedExpenses + totalOclExpenses + totalBankExpenses;
   const costDistribution = [
     {
       category: 'Sueldos & Cargas Directas Guardias',
@@ -1482,6 +1528,16 @@ export function calculateManagerialMetrics(
       percentage: totalExpenditure > 0 ? Math.round((fe.amount / totalExpenditure) * 100) : 0,
       color: '#3b82f6',
     })),
+    ...(totalOclExpenses > 0
+      ? [
+          {
+            category: 'O.C.L (Gastos Variables)',
+            amount: totalOclExpenses,
+            percentage: totalExpenditure > 0 ? Math.round((totalOclExpenses / totalExpenditure) * 100) : 0,
+            color: '#f97316',
+          },
+        ]
+      : []),
     {
       category: 'Gastos & Comisiones Bancarias',
       amount: totalBankExpenses,
@@ -1519,6 +1575,12 @@ export function calculateManagerialMetrics(
       amount: totalFixedExpenses,
       percentage: totalIncome > 0 ? Math.round((totalFixedExpenses / totalIncome) * 100) : 0,
       notes: `${countFixedExpenses} registrados (${unpaidFixedExpensesCount} pendientes)`,
+    },
+    {
+      concept: 'O.C.L (Gastos Variables)',
+      amount: totalOclExpenses,
+      percentage: totalIncome > 0 ? Math.round((totalOclExpenses / totalIncome) * 100) : 0,
+      notes: `${countOclExpenses} caso(s) (${paidOclExpensesCount} pagados / ${pendingOclExpensesCount} pendientes)`,
     },
     {
       concept: 'Gastos Bancarios & Débitos',
@@ -1616,6 +1678,15 @@ export function calculateManagerialMetrics(
     unpaidFixedExpensesCount,
     paidFixedExpensesAmount,
     paidFixedExpensesCount,
+    totalOclExpenses,
+    countOclExpenses,
+    paidOclExpensesAmount,
+    paidOclExpensesCount,
+    pendingOclExpensesAmount,
+    pendingOclExpensesCount,
+    oclNoIniciadoCount,
+    oclLegalesCount,
+    oclPorPagarCount,
     totalBankExpenses,
     totalAllCosts,
     globalNetMargin,
@@ -1827,7 +1898,7 @@ export function importBankExpensesFromRows(
 
 // Generate Strict Plain-Text Markdown Tables for Excel copy / chat response
 export function generatePlainTextTable(
-  sheetType: 'gastos_fijos' | 'sueldos' | 'clientes' | 'gastos_bancarios' | 'rentabilidad' | 'resumen' | 'todas',
+  sheetType: 'gastos_fijos' | 'ocl' | 'sueldos' | 'clientes' | 'gastos_bancarios' | 'rentabilidad' | 'resumen' | 'todas',
   period: string = getCurrentPeriodString()
 ): string {
   const metrics = calculateManagerialMetrics(period);
@@ -1844,6 +1915,18 @@ export function generatePlainTextTable(
     });
     const total = data.fixedExpenses.reduce((a, b) => a + b.amount, 0);
     out += `| **TOTAL** | **Gastos Fijos del Mes** | **${formatARS(total)}** | - | - |\n`;
+    return out;
+  };
+
+  const renderOcl = () => {
+    let out = `### O.C.L (${period})\n`;
+    out += `| # | Persona | Estado | Total a Pagar $ | Pago / Pendiente | Observaciones |\n`;
+    out += `| :--- | :--- | :--- | :--- | :--- | :--- |\n`;
+    (data.oclExpenses || []).forEach((o, idx) => {
+      out += `| ${idx + 1} | ${o.personName || '-'} | ${o.caseStatus} | ${formatARS(Math.max(0, Number(o.amount) || 0))} | ${o.paymentStatus} | ${o.observations || ''} |\n`;
+    });
+    const total = (data.oclExpenses || []).reduce((a, b) => a + Math.max(0, Number(b.amount) || 0), 0);
+    out += `| - | **TOTAL O.C.L** | **${(data.oclExpenses || []).length} caso(s)** | **${formatARS(total)}** | - | - |\n`;
     return out;
   };
 
@@ -1944,6 +2027,8 @@ export function generatePlainTextTable(
   switch (sheetType) {
     case 'gastos_fijos':
       return renderGastosFijos() + watermarkFooter;
+    case 'ocl':
+      return renderOcl() + watermarkFooter;
     case 'gastos_bancarios':
       return renderGastosBancarios() + watermarkFooter;
     case 'sueldos':
@@ -1967,6 +2052,8 @@ export function generatePlainTextTable(
         renderSueldos(),
         '\n',
         renderGastosFijos(),
+        '\n',
+        renderOcl(),
         '\n',
         renderGastosBancarios(),
         '\n',

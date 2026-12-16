@@ -5,6 +5,7 @@ import {
   ClientBillingItem,
   EmployeeSalaryItem,
   FixedExpenseItem,
+  OclExpenseItem,
   BankExpenseItem,
   ClientProfitabilityItem,
   parseFlexibleHours,
@@ -553,6 +554,70 @@ export function exportFixedExpensesToPDF(
     doc,
     `Planilla Gerencial: Gastos Fijos Societarios (${period})`,
     `Alquiler sede, pólizas de seguros, cánones REPRIV y asesorías corporativas · Total Egresos: ${formatCurrencyARS(totalAmount)}`
+  );
+
+  doc.save(fileName);
+}
+
+export function exportOclExpensesToPDF(
+  oclExpenses: OclExpenseItem[],
+  period: string = '2026-10',
+  fileName = `INVICT_Planilla_OCL_${period}.pdf`
+) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const totalAmount = oclExpenses.reduce((acc, o) => acc + Math.max(0, Number(o.amount) || 0), 0);
+  const paidAmount = oclExpenses
+    .filter((o) => o.paymentStatus === 'PAGADO')
+    .reduce((acc, o) => acc + Math.max(0, Number(o.amount) || 0), 0);
+  const pendingAmount = Math.max(0, totalAmount - paidAmount);
+
+  const tableRows: any[] = oclExpenses.map((o, idx) => [
+    idx + 1,
+    o.personName || '-',
+    o.caseStatus,
+    formatCurrencyARS(Math.max(0, Number(o.amount) || 0)),
+    o.paymentStatus === 'PAGADO' ? 'PAGADO' : 'PENDIENTE',
+    o.observations || '-',
+  ]);
+
+  tableRows.push([
+    '',
+    `TOTAL O.C.L (${oclExpenses.length} caso/s)`,
+    '',
+    formatCurrencyARS(totalAmount),
+    `Pend: ${formatCurrencyARS(pendingAmount)}`,
+    '',
+  ]);
+
+  autoTable(doc, {
+    startY: 38,
+    head: [['#', 'Persona', 'Estado', 'Total a Pagar ($)', 'Pago / Pendiente', 'Observaciones']],
+    body: tableRows,
+    theme: 'grid',
+    headStyles: {
+      fillColor: BRAND_RED,
+      textColor: [255, 255, 255],
+      fontSize: 8.5,
+      fontStyle: 'bold',
+      halign: 'center',
+    },
+    bodyStyles: { fontSize: 8, textColor: [30, 41, 59] },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: {
+      0: { cellWidth: 10, halign: 'center' },
+      1: { cellWidth: 60, fontStyle: 'bold' },
+      2: { cellWidth: 32, halign: 'center', fontStyle: 'bold' },
+      3: { cellWidth: 38, halign: 'right', fontStyle: 'bold' },
+      4: { cellWidth: 32, halign: 'center', fontStyle: 'bold' },
+      5: { cellWidth: 'auto' },
+    },
+    margin: { bottom: 18, left: 14, right: 14 },
+  });
+
+  addWatermarkAndHeader(
+    doc,
+    `Planilla Gerencial: O.C.L (${period})`,
+    `Total a Pagar: ${formatCurrencyARS(totalAmount)} · Pagado: ${formatCurrencyARS(paidAmount)} · Pendiente: ${formatCurrencyARS(pendingAmount)}`
   );
 
   doc.save(fileName);
